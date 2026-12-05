@@ -64,3 +64,36 @@ test('continuation matches the same profile despite trailing whitespace and deli
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+
+test('continuation accepts a UTF-8 BOM written by Windows PowerShell', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'local-patches-handoff-bom-'))
+  const file = join(dir, 'pending-continuation.json')
+  const profileDir = 'C:\\Users\\test\\.dsh\\profiles\\desktop'
+  const sessionId = 'session-test-bom'
+  await writeFile(file, `\uFEFF${JSON.stringify({
+    version: 1,
+    profileDir,
+    sessionId,
+    prompt: '继续',
+  })}`, 'utf8')
+
+  const requests = []
+  const ctx = {
+    get(name) {
+      if (name === 'sessionController') {
+        return { prompt: async (request) => { requests.push(request) } }
+      }
+      return undefined
+    },
+  }
+
+  try {
+    const result = await consumeRestartHandoff(ctx, profileDir, { file })
+    assert.equal(result.state, 'delivered')
+    assert.equal(requests.length, 1)
+    await assert.rejects(readFile(file, 'utf8'), { code: 'ENOENT' })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
