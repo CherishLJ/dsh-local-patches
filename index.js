@@ -321,15 +321,22 @@ export function apply(ctx, _config) {
   // 3. **冲突不上手**：锚点失效 → 只报告，等人 rebase（硬打会写出坏 JS）。
   const profileDir = resolveProfileDir(ctx)
   if (profileDir !== undefined) {
-    void (async () => {
-      const targets = []
-      for (const [, list] of patchesByPlugin()) targets.push(...list)
-      const summary = await selfHeal(profileDir, targets, { includeBridge: true })
-      const handoff = await consumeRestartHandoff(ctx, profileDir)
+    // Continuation is independent of patch self-heal: a slow/failed self-heal
+    // must never prevent the original Session from resuming after restart.
+    void consumeRestartHandoff(ctx, profileDir).then((handoff) => {
       if (handoff.state !== 'none') {
         const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
         if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart handoff ${handoff.state}${handoff.sessionId ? ` session=${handoff.sessionId}` : ''}${handoff.error ? ` error=${handoff.error}` : ''}`)
       }
+    }).catch((error) => {
+      const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
+      if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart handoff failed: ${error?.message ?? error}`)
+    })
+
+    void (async () => {
+      const targets = []
+      for (const [, list] of patchesByPlugin()) targets.push(...list)
+      const summary = await selfHeal(profileDir, targets, { includeBridge: true })
       const notable = summary.items.filter((o) => !['noop', 'already-correct', 'retired-skip'].includes(o.action))
       if (notable.length > 0 || summary.restartRequired) {
         // ⚠️ 拼接成一条完整字符串再交给 logger，不用 printf 占位符形式：
