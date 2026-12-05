@@ -1,0 +1,61 @@
+# dsh-local-patches
+
+Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理补丁、WorkBuddy 本机桥临时兜底、Agent Teams 自动开启，以及桌面重启后的原会话续跑。
+
+## 功能
+
+- ds-bot `allowSubagents: true` 文件补丁
+- 按 ds-bot 版本缓存上游判定，升级后自动复验/重放
+- 上游实现相同功能后自动退役
+- WorkBuddy 5.12+ 新安装布局的 `.env` 临时兜底
+- 会话挂载即开启 Agent Teams
+- 消费桌面重启交接，调用官方 `sessionController.prompt()` 续跑原会话
+- 工具：`local_patches`、`local_patch_status`、`local_team_status`
+
+## 安装
+
+在 DSH Desktop profile 中执行：
+
+```powershell
+dsh plugin --profile desktop add github:CherishLJ/dsh-local-patches
+```
+
+或下载 Release 中的插件包后安装：
+
+```powershell
+dsh plugin --profile desktop add .\local-local-patches-1.1.0.tgz
+```
+
+## 配置
+
+在 profile 的 `cordis.patch.yml` 中启用 ds-bot 子代理：
+
+```yaml
+- id: bot
+  config:
+    allowSubagents: true
+```
+
+WorkBuddy 新布局兜底由插件自动写入 `workbuddy-to-dsh/.env`；上游适配后会停止兜底。
+
+## 状态
+
+```powershell
+local_patch_status
+local_team_status
+```
+
+## 开发
+
+```powershell
+node --check index.js
+node --check lib/apply.js
+node --check lib/upstream.js
+node --check lib/restart-handoff.js
+```
+
+详见 [docs/DETAIL.md](docs/DETAIL.md)。
+
+## License
+
+MIT

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "本地补丁管理",
+    "description": "把第三方插件与 profile 的本地改动收在一处：检查、重新应用，并在升级把它们冲掉时提示你。",
+    "detail": "docs/DETAIL.md"
+  }
+}

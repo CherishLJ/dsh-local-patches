@@ -1,0 +1,325 @@
+/**
+ * profile 级「路由让位」守卫：让 dsh-plugin-subscriptions 把 `antigravity`
+ * 这个 provider id 让给 dsh-agy-link。
+ *
+ * ## 为什么这条不属于 `patches.js`（文件补丁）
+ *
+ * `patches.js` 改的是 `node_modules` 里的**上游源码**，判据是 marker + 锚点。
+ * 这里要维护的是 **profile 自己的 `cordis.patch.yml`** 里一条配置覆盖 ——
+ * 文件属于用户，不随 `pnpm install` 被换掉，所以「升级」对它的威胁不是覆盖，
+ * 而是**被别人的写入挤掉**（市场/插件页会往同一文件追加行；同名 id 是顺序覆盖、
+ * 后者胜出，所以重复追加不会错，**丢行**才会退回上游默认值）。
+ *
+ * ## 冲突事实（2026-11-30 实测）
+ *
+ * 两个插件都注册 provider id `"antigravity"`：
+ *
+ * | 插件 | 注册名 | 显示名 |
+ * | --- | --- | --- |
+ * | dsh-plugin-subscriptions | `antigravity` | `Google Antigravity` |
+ * | dsh-agy-link | `antigravity` | `Antigravity (agy CLI)` |
+ *
+ * 而 `dsh-plugin-subscriptions/lib/index.js` 里：
+ *
+ * ```js
+ * const providers = [...new Set(config.providers ?? [...PROVIDER_IDS])]
+ * ```
+ *
+ * `PROVIDER_IDS` 默认含 `antigravity`，且它在 `dsh.profile.bundles` 里排在
+ * agy-link 前面 ⇒ **先注册即占住路由**。agy-link 的注册是 `try/catch` 包着的，
+ * 失败只写一行日志，于是它表面全绿（`/status` 正常、`agy_image` 生图可用、
+ * 目录里 15 个模型都在），但**整组不进模型选择器** —— 这是最难查的一类故障：
+ * 所有自检都通过，只有用户看得见的那一处不对。
+ *
+ * ## 为什么必须是显式覆盖而不是「关掉一个插件」
+ *
+ * subscriptions 的 `providers` 是 schema `.default([...])`，**删掉配置行不会
+ * 恢复成别的值，只会退回含 antigravity 的默认**。必须显式写成子集。
+ *
+ * ## 静默自愈
+ *
+ * 与 `patches.js` 的「只报告、不写盘」不同，本守卫**在插件加载时直接补写**：
+ * 目标是一份用户自有的 YAML、追加是幂等的、内容固定，失败也只是少一段注释级
+ * 风险；而反过来「等用户想起来去跑一下」正是这条故障本来能静默发生的成因。
+ * 写盘后仍逐字回读复验，并 `warn` 一行留痕。
+ */
+import { readFile, writeFile, access } from 'node:fs/promises'
+import { join } from 'node:path'
+
+export const ROUTING_GUARD = {
+  id: 'subscriptions/antigravity-route',
+  title: 'subscriptions 让出 antigravity 路由',
+  plugin: 'dsh-plugin-subscriptions',
+  file: 'cordis.patch.yml',
+  why: '两个插件都注册 provider id "antigravity"；subscriptions 排序靠前会占住路由，'
+    + '导致 agy-link 整组不进模型选择器（而其余一切自检都正常）',
+}
+
+/**
+ * 语义判据：不比对字节，而是找出 `llm-subscriptions` 那一条的 providers 列表，
+ * 判断它是否**恰好**等于期望子集。
+ *
+ * ## 为什么不能用字节级 marker（2026-11-30 实锤）
+ *
+ * 第一版把 marker 写成 `providers: [grok, copilot]`。重启后 DSH 会读取并
+ * **重新序列化** profile 的 `cordis.patch.yml`（YAML 规范化），同一行的实际字节变成
+ * `providers: [ grok, copilot ]` —— 只多了两个空格，**语义完全相同**，但字符串
+ * 包含判定随即失配，守卫把自己判成「未应用」并准备再追加一段。
+ *
+ * 若照此运行，每次重启都会多追加一段重复行。同名 id 确实是后者胜出（结果仍正确），
+ * 但文件会无限膨胀，且重复段本身会掩盖真正的问题。
+ *
+ * ⇒ 判据必须建立在**解析后的语义**上：取出该条目的 providers 数组比较集合内容。
+ * 同时容忍 YAML 的多种合法写法（`[a, b]` / `[ a, b ]` / 多行 `- a` 列表）。
+ */
+export const EXPECTED_PROVIDERS = ['grok', 'copilot']
+
+/** 把 `[a, b]` 或缩进 `- a` 列表的片段解析成去重后的有序数组。 */
+function parseProvidersList(raw) {
+  if (typeof raw !== 'string') return null
+  const inline = raw.match(/^\[(.*)\]$/s)
+  const body = inline !== null ? inline[1] : raw
+  const items = body
+    .split(/[,\n]/)
+    .map((item) => item.replace(/^\s*-\s*/, '').trim().replace(/^['"]|['"]$/g, ''))
+    .filter((item) => item !== '')
+  return items
+}
+
+/**
+ * 找出文件里最后一条 `- id: llm-subscriptions` 的 providers 值。
+ *
+ * 返回 `null`（无该条目）、`undefined`（有条目但没写 providers ⇒ 会落回默认值，
+ * 默认含 antigravity），或解析出的数组。
+ */
+export function readSubscriptionsProviders(source) {
+  if (typeof source !== 'string') return null
+  // 顶层条目起点：行首 "- id: llm-subscriptions"。取**最后**一个 —— 同名 id
+  // 是顺序覆盖、后者胜出，所以生效的是最后一条。
+  const starts = [...source.matchAll(/^- id: llm-subscriptions\s*$/gm)].map((m) => m.index)
+  if (starts.length === 0) return null
+  const from = starts[starts.length - 1]
+  // 条目到下一个顶层 "- id:" 或文件尾。
+  const rest = source.slice(from)
+  const nextTop = rest.slice(1).search(/^- (?:id|insert|disabled):/m)
+  const block = nextTop === -1 ? rest : rest.slice(0, nextTop + 1)
+
+  const inline = block.match(/^\s+providers:\s*(\[[^\]]*\])/m)
+  if (inline !== null) return parseProvidersList(inline[1])
+  // 多行列表：providers: 之后紧跟的 "- x" 行
+  // ⚠ `\s+` 会把这个换行也吃掉，导致 `-\s+` 匹配不到行首的 `-`（首项丢失）。
+  // 必须用 `[ \t]+` 限定在同一行内。
+  const multi = block.match(/^[ \t]+providers:[ \t]*\n((?:[ \t]+-[ \t]+\S+[ \t]*\n?)+)/m)
+  if (multi !== null) return parseProvidersList(multi[1])
+  if (/^\s+providers:/m.test(block)) return null
+  return undefined
+}
+
+/** 该 entries 是否恰好等于期望子集（顺序无关，忽略重复）。 */
+export function providersMatch(list) {
+  if (!Array.isArray(list)) return false
+  const norm = [...new Set(list)].map((x) => x.trim().toLowerCase()).sort()
+  const want = [...new Set(EXPECTED_PROVIDERS)].map((x) => x.trim().toLowerCase()).sort()
+  return norm.length === want.length && norm.every((v, i) => v === want[i])
+}
+
+const PAYLOAD = `
+# ── 路由让位（由 @local/local-patches 维护，勿手改）─────────────────────
+# dsh-plugin-subscriptions 与 dsh-agy-link 都注册 provider id "antigravity"，
+# 而 subscriptions 在 dsh.profile.bundles 里靠前，先注册即占住路由；agy-link
+# 的注册被 try/catch 包着、失败只写日志，于是它表面全绿但整组不进模型选择器。
+# 这里把 subscriptions 收窄到 grok / copilot，antigravity 让给 agy-link
+# （换取 agy CLI 的 1M 计量、ACP 工具卡片、/agy 命令族与 agy_image 生图）。
+# 注：providers 的 schema 默认值含 antigravity，删掉本行不会变好，必须显式覆盖。
+- id: llm-subscriptions
+  config:
+    providers: [${EXPECTED_PROVIDERS.join(', ')}]
+`
+
+/** 读 profile 的 cordis.patch.yml；不存在时返回 null（不是错误）。 */
+async function readPatchFile(profileDir) {
+  const path = join(profileDir, ROUTING_GUARD.file)
+  try {
+    await access(path)
+  } catch {
+    return { path, source: null }
+  }
+  return { path, source: await readFile(path, 'utf8') }
+}
+
+/**
+ * 判定当前状态。
+ *
+ * - `APPLIED`：生效的 `llm-subscriptions` 条目恰好把 providers 收窄成期望子集；
+ * - `APPLICABLE`：缺条目 / 条目没写 providers / 写了但内容不对 ⇒ 可补写或就地改写；
+ * - `MISSING`：连 `cordis.patch.yml` 都不在（profile 结构异常，不新建）。
+ */
+/**
+ * 目标插件是否还装在这个 profile 里。
+ *
+ * ## 为什么必须查（2026-12-01 实锤）
+ *
+ * 本守卫的前置假设是「subscriptions 装着，而且它的默认 providers 含 antigravity」。
+ * 用户 2026-12-01 07:12 通过插件市场把 `dsh-plugin-subscriptions` **整个卸载了**，
+ * 于是这条守卫失去意义 —— 但 `inspectRoutingGuard()` 只看 YAML 里有没有那一行，
+ * 它照样判 `APPLIED`，`ensureRoutingGuard()` 也照样在工作。
+ *
+ * 更糟的是反过来：如果将来某次升级/清理把这行删掉（插件都没了，删掉才是对的），
+ * 守卫会**重新把它补回去**，然后报告「已应用」—— 一个指向不存在条目的孤儿配置行，
+ * 从此永久驻留在 profile 里，谁也说不清它为什么在。
+ *
+ * 判据是 `node_modules/<plugin>/package.json` 是否存在，而不是「名字有没有出现在
+ * package.json 的依赖里」：`link:` 安装的包也在 node_modules 下，而卸载后残留的
+ * 依赖声明反过来不可信。node_modules 才是宿主真正会加载的那份。
+ *
+ * @param profileDir profile 根目录
+ * @returns {Promise<boolean>} 插件是否装在 node_modules 里
+ */
+async function pluginInstalled(profileDir) {
+  try {
+    await access(join(profileDir, 'node_modules', ROUTING_GUARD.plugin, 'package.json'))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function inspectRoutingGuard(profileDir) {
+  const installed = await pluginInstalled(profileDir)
+  const { path, source } = await readPatchFile(profileDir)
+  if (source === null) return { state: 'MISSING', path }
+  if (!installed) {
+    // 插件不在：这条覆盖已无作用对象。state 仍如实描述 YAML 内容，
+    // 但额外交代「为什么它不再需要被维护」，避免报告看起来像"一切正常"。
+    return { state: 'NOT-INSTALLED', path, pluginInstalled: false, reason: `target plugin ${ROUTING_GUARD.plugin} is not installed` }
+  }
+  const list = readSubscriptionsProviders(source)
+  if (list === undefined) {
+    // 有条目但没写 providers ⇒ schema 默认值含 antigravity，等于没让路。
+    return { state: 'APPLICABLE', path, reason: '条目缺少 providers（会落回含 antigravity 的默认值）' }
+  }
+  if (list === null) return { state: 'APPLICABLE', path, reason: '缺少 llm-subscriptions 覆盖行' }
+  if (providersMatch(list)) return { state: 'APPLIED', path, providers: list }
+  return { state: 'APPLICABLE', path, reason: `当前 providers = [${list.join(', ')}]`, providers: list }
+}
+
+/**
+ * 补写守卫。**幂等**：已 applied 时一个字节都不写。
+ *
+ * 返回 `{ state, wrote, path }`；任何异常都不抛出 —— 守卫失败不能连累插件本身。
+ */
+export async function ensureRoutingGuard(profileDir) {
+  const { path, source } = await readPatchFile(profileDir)
+  if (source === null) return { state: 'MISSING', wrote: false, path }
+
+  // 目标插件不在就什么都不写：没有作用对象的配置行是噪声，而且如果哪天
+  // 文件被清理过，这条路径会把它重新补回去（见 pluginInstalled 的注释）。
+  if (!(await pluginInstalled(profileDir))) {
+    return { state: 'NOT-INSTALLED', wrote: false, path, pluginInstalled: false }
+  }
+
+  const list = readSubscriptionsProviders(source)
+  if (providersMatch(list)) return { state: 'APPLIED', wrote: false, path, providers: list }
+
+  // 有条目但 providers 写错了（比如残留了 antigravity、或被上游默认值覆盖）：
+  // 就地改写那一行，而不是再追加一条。追加虽然后者胜出，但会在文件里留下
+  // 相互矛盾的重复段 —— 读代码的人无法判断哪条有效。
+  let next
+  if (Array.isArray(list) || list === undefined) {
+    // 条目在、providers 在（但内容不对）⇒ 就地改写那一行；
+    // 条目在、providers 缺 ⇒ 就地插入那一行；两者都不该落到「再追加一条」。
+    const patched = replaceProvidersValue(source)
+    next = patched ?? insertProvidersValue(source)
+      ?? `${source}${source.endsWith('\n') ? '' : '\n'}${PAYLOAD}`
+  } else {
+    // 完全没有该条目：追加完整覆盖行。
+    next = `${source}${source.endsWith('\n') ? '' : '\n'}${PAYLOAD}`
+  }
+
+  try {
+    await writeFile(path, next, 'utf8')
+  } catch (error) {
+    return { state: 'APPLICABLE', wrote: false, path, error: String(error) }
+  }
+  const after = await readFile(path, 'utf8')
+  const afterList = readSubscriptionsProviders(after)
+  return {
+    state: providersMatch(afterList) ? 'APPLIED' : 'APPLICABLE',
+    wrote: true,
+    path,
+    providers: afterList ?? undefined,
+  }
+}
+
+/**
+ * 条目已存在但**没写** `providers` 时，把这一行插进该条目，而不是再追加一条。
+ *
+ * ## 为什么必须分开处理（2026-12-01 实测）
+ *
+ * `replaceProvidersValue()` 只会改写**已存在**的 providers 行；条目里根本没有这个键时
+ * 它返回 `null`，调用方于是退回「追加完整 PAYLOAD」。结果是文件里出现**两条同名
+ * `- id: llm-subscriptions`**：
+ *
+ * ```
+ * - id: llm-subscriptions
+ *   config:
+ *     something: 1          ← 原来那条，仍然没有 providers
+ * ...
+ * - id: llm-subscriptions   ← 新追加的，providers 在这条
+ * ```
+ *
+ * 功能上不算错（同名 id 后者胜出），但它**违反了本模块写在文档里的不变量**
+ * 「绝不重复追加」，而且读文件的人无法判断哪条有效 —— 正是注释里说要避免的那种
+ * 「相互矛盾的重复段」。这里补上就地插入的那条路径。
+ *
+ * @param source 原始全文
+ * @returns 改后全文，或找不到可插入位置时的 `null`
+ */
+function insertProvidersValue(source) {
+  const starts = [...source.matchAll(/^- id: llm-subscriptions\s*$/gm)].map((m) => m.index)
+  if (starts.length === 0) return null
+  const from = starts[starts.length - 1]
+  const head = source.slice(0, from)
+  const rest = source.slice(from)
+  const nextTop = rest.slice(1).search(/^- (?:id|insert|disabled):/m)
+  const block = nextTop === -1 ? rest : rest.slice(0, nextTop + 1)
+  const tail = nextTop === -1 ? '' : rest.slice(nextTop + 1)
+
+  const wanted = `    providers: [${EXPECTED_PROVIDERS.join(', ')}]`
+
+  // 有 `config:` 行（无内联值）：紧跟其后插入 providers。
+  if (/^  config:[ \t]*$/m.test(block)) {
+    const body = block.replace(/^  config:[ \t]*$/m, `  config:\n${wanted}`)
+    return head + body + tail
+  }
+  // 没有 `config:`：在条目末尾补一个。
+  const trimmedEnd = block.endsWith('\n') ? block.slice(0, -1) : block
+  return `${head}${trimmedEnd}\n  config:\n${wanted}\n${tail}`
+}
+
+/**
+ * 把最后一条 `llm-subscriptions` 里的 providers 就地改成期望子集。
+ * 返回改后全文；找不到可改的位置时返回 `null`。
+ */
+function replaceProvidersValue(source) {
+  const starts = [...source.matchAll(/^- id: llm-subscriptions\s*$/gm)].map((m) => m.index)
+  if (starts.length === 0) return null
+  const from = starts[starts.length - 1]
+  const head = source.slice(0, from)
+  const rest = source.slice(from)
+  const nextTop = rest.slice(1).search(/^- (?:id|insert|disabled):/m)
+  const block = nextTop === -1 ? rest : rest.slice(0, nextTop + 1)
+  const tail = nextTop === -1 ? '' : rest.slice(nextTop + 1)
+
+  const wanted = `    providers: [${EXPECTED_PROVIDERS.join(', ')}]`
+  let newBlock = null
+  if (/^\s+providers:\s*\[[^\]]*\]/m.test(block)) {
+    newBlock = block.replace(/^\s+providers:\s*\[[^\]]*\]/m, wanted)
+  } else if (/^[ \t]+providers:[ \t]*\n(?:[ \t]+-[ \t]+\S+[ \t]*\n?)+/m.test(block)) {
+    newBlock = block.replace(/^[ \t]+providers:[ \t]*\n(?:[ \t]+-[ \t]+\S+[ \t]*\n?)+/m, wanted + '\n')
+  } else if (/^\s+providers:\s*$/m.test(block)) {
+    newBlock = block.replace(/^\s+providers:\s*$/m, wanted)
+  }
+  if (newBlock === null) return null
+  return head + newBlock + tail
+}

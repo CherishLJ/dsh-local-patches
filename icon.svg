@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Local patch manager">
+  <rect x="3" y="3" width="26" height="26" rx="7" fill="#4D6BFE"/>
+  <path d="M16 8.5c-3.6 0-6.5 3.1-6.5 7s2.9 7 6.5 7 6.5-3.1 6.5-7-2.9-7-6.5-7Zm0 2.2c2.4 0 4.3 2.1 4.3 4.8s-1.9 4.8-4.3 4.8-4.3-2.1-4.3-4.8 1.9-4.8 4.3-4.8Z" fill="#fff"/>
+  <circle cx="16" cy="15.5" r="2.1" fill="#fff"/>
+  <path d="M23.4 6.2a3.9 3.9 0 0 0-5.5 0l-.9.9 5.5 5.5.9-.9a3.9 3.9 0 0 0 0-5.5Z" fill="#fff" opacity=".92"/>
+  <path d="M21.7 13.3 16.4 8l-6.9 6.9a1.5 1.5 0 0 0-.4.8l-.5 3.1 3.1-.5c.3 0 .6-.2.8-.4l7-7Z" fill="#02203B" opacity=".28"/>
+</svg>

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Local patch manager",
+    "description": "Keeps this profile's local patches to third-party plugins and its own config in one place: checks them, re-applies them, and tells you when an upgrade overwrote them.",
+    "detail": "docs/DETAIL.md"
+  }
+}

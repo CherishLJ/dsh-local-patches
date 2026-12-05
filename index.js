@@ -1,0 +1,405 @@
+/**
+ * 本地补丁管理插件。
+ *
+ * ## 它解决什么问题
+ *
+ * 这个 profile 装了 ds-bot，但它有一处需要本地改的地方：
+ *
+ * | 改什么 | 为什么上游不做 |
+ * | --- | --- |
+ * | 放开 delegation 工具的配置开关 | 上游认为子代理进度不进聊天是设计 |
+ *
+ * 这些改动以前散在 `~/.dsh/plugin-patches/<各一>/{apply.mjs,patch,orig}` 里，
+ * 每次 `pnpm install` 升级插件都会把它们冲掉，而**没有任何东西会提醒你**。
+ * 本插件把这件事收进一个可见的位置：一个查询工具 + 启动自检。
+ *
+ * 此外它还带一个**运行时功能**：「会话挂载即开启 Agent Teams」
+ * （见 `lib/team-auto-enable.js`）。那部分与文件补丁无关，不写盘、不重启。
+ *
+ * ## 只做文件补丁
+ *
+ * ds-bot 那处是模块级 `const`，在插件加载那一刻就固化了，**没有任何运行时
+ * 接口能改它** ⇒ 只能改文件，且必须重启宿主才生效。所以本插件的**文件补丁**部分
+ * 不挂任何 `llm/stream` 之类的运行时钩子：那个机制原本只服务 marvis 的分类改写，
+ * 而 marvis 已于 2026-11-18 弃用（上游账号级风控 `4100404` 整体拦截），
+ * 相关代码与钩子一并移除。
+ *
+ * ## 自动自愈
+ *
+ * 插件加载时会调用统一自愈引擎：补丁被升级冲掉且锚点仍成立时自动重放；
+ * 上游已实现时退役；锚点失效时只报告。WorkBuddy 桥的 `.env` 兜底也走同一入口。
+ * 所有写入都是幂等的，DryRun 与状态工具不会写盘。
+ *
+ * ## 已退役：profile 配置守卫（2026-12-01）
+ *
+ * 曾有一条守卫自动维护 `cordis.patch.yml` 里的 `llm-subscriptions` 覆盖行，
+ * 让 `antigravity` 这个 provider id 归 dsh-agy-link。**整套已退役**：
+ * `dsh-plugin-subscriptions` 已从本 profile 卸载，两个插件争同一个 provider id
+ * 的前提不复存在，agy-link 现在独占该路由。代码存档在
+ * `retired/config-guard.js.retired`，profile 里那一行覆盖与说明注释也已清除。
+ * 若日后重装 subscriptions，需要重新评估这条冲突是否回归。
+ *
+ * Team 模式那部分**不写盘**：它走 DSH 官方的 `agentTeams.setEnabled`，
+ * 写的是会话自己的持久化事件，不是别人的 `node_modules`。
+ */
+import { PATCHES, patchesByPlugin } from './lib/patches.js'
+import { selfHeal, APPLIED, APPLICABLE, CONFLICT, MISSING } from './lib/apply.js'
+import { installTeamAutoEnable } from './lib/team-auto-enable.js'
+import { consumeRestartHandoff } from './lib/restart-handoff.js'
+import { detectWorkBuddyInstallRoot } from './lib/workbuddy-bridge-heal.js'
+
+export const name = 'local-patches'
+
+/** 需要的能力：只有工具。缺它就不激活，而不是启动时抛错。 */
+export const inject = ['tools']
+
+/**
+ * 取当前 profile 的目录。
+ *
+ * ## 为什么不能只读环境变量（2026-12-01 实测踩坑）
+ *
+ * 最初这里只认两个来源：工具的 `exec.profileDir` 与 `process.env.DSH_PROFILE_DIR`。
+ * 在桌面端 profile 里**两者都不存在** —— 桌面宿主把 profile 目录作为 argv 传给
+ * dsh 内核，通过服务而不是环境变量下发：
+ *
+ * - 工具形参 `exec` 是 `ToolExecutionInput`，字段只有
+ *   `callId / rootCallId / name / schema / arguments / agent / toolSet / parent / signal`，
+ *   **没有 `profileDir`**；
+ * - 环境变量里只有 `DSH_SHELL` / `DSH_SESSION_ID` / `DSH_PTY_SESSION_ID`。
+ *   `DSH_PROFILE` 与 `DSH_PROFILE_DIR` 是注册在**工具执行环境**（被 shell 子进程
+ *   继承）里的键，不会出现在宿主的 `process.env` 里。
+ *
+ * 结果是本插件的两个功能都静默失效：`local_patches` 一律返回
+ * 「拿不到 profile 目录」，而加载自检因为同一个空值直接跳过 —— 于是
+ * **配置守卫从来不会自动补写**，补丁状态也从来没人报。
+ *
+ * 正确来源是 DSH 自己注入的服务 `profileContext`（`hostCtx.provide('profileContext', …)`），
+ * 它带 `dir`（profile 根目录）与 `patchPath`。dshmarket 也用同一处
+ * （`ctx.get('profileContext').installAnchor`）。
+ *
+ * 顺序：服务 → 工具形参 → 环境变量。前三者都是「宿主说它在哪」，
+ * 比任何推断都可靠；取不到就返回 `undefined`，由调用方决定怎么报告。
+ *
+ * @param {object} ctx 插件上下文
+ * @param {object} [exec] 工具执行输入
+ * @returns {string|undefined} profile 根目录的绝对路径
+
+ */
+export function resolveProfileDir(ctx, exec) {
+  const fromService = (() => {
+    try {
+      const value = typeof ctx?.get === 'function' ? ctx.get('profileContext') : undefined
+      return typeof value?.dir === 'string' && value.dir !== '' ? value.dir : undefined
+    } catch {
+      return undefined
+    }
+  })()
+  if (fromService !== undefined) return fromService
+
+  if (typeof exec?.profileDir === 'string' && exec.profileDir !== '') return exec.profileDir
+
+  const fromEnv = process.env.DSH_PROFILE_DIR
+  if (typeof fromEnv === 'string' && fromEnv !== '') return fromEnv
+  return undefined
+}
+/**
+ * WorkBuddy 桌面端的安装根目录。
+ *
+ * 2026-12-05 实测：WorkBuddy 5.12.3 把真正的 Electron 主程序挪到了
+ * `<root>\versions\<版本>\WorkBuddy-app.exe`，外层 `<root>\WorkBuddy.exe`
+ * 变成了 launcher。桥/插件按旧布局找不到可执行文件就取不到凭据。
+ *
+ * 这里只给「安装根」，具体选哪个 exe 由 `lib/workbuddy-bridge-heal.js` 判定。
+ */
+export async function workBuddyInstallRoot() {
+  return detectWorkBuddyInstallRoot()
+}
+
+/**
+ * 本插件**刻意不导出 `Config`**。
+ *
+ * cordis 的 `resolveConfig()`（`@deepseek-ai/cordis/lib/index.js`）逻辑是：
+ *
+ * ```js
+ * if (!runtime.Config) return config                        // 无 schema ⇒ 原样放行
+ * const result = runtime.Config['~standard'].validate(config) // 有 schema ⇒ 必须实现 Standard Schema
+ * ```
+ *
+ * 也就是「没有 Config」才是合法的「无需配置」写法；而导出 `Config = {}`
+ * 会走进第二行，`{}['~standard']` 是 `undefined` ⇒ 激活时抛
+ * `TypeError: Cannot read properties of undefined (reading 'validate')`，
+ * 整个插件起不来（本次安装实测到的就是这条）。
+ *
+ * 要真的带配置就必须导出 schemastery schema（`import z from '@deepseek-ai/schemastery'`），
+ * 因为它实现了 `~standard`。本插件当前无需任何配置项，故直接不导出。
+ */
+
+/** 状态中文名，供工具输出与日志共用。 */
+const STATE_TEXT = {
+  [APPLIED]: '已应用',
+  [APPLICABLE]: '待应用（上游原版）',
+  [CONFLICT]: '冲突（锚点不匹配，未改动）',
+  [MISSING]: '未安装',
+}
+
+/** 把一次 runPlugin 的结果压成一行可读文本。 */
+function formatResults(results) {
+  return results
+    .map((item) => {
+      const state = STATE_TEXT[item.state] ?? item.state
+      const detail =
+        item.state === CONFLICT && Array.isArray(item.broken) && item.broken.length > 0
+          ? `（锚点命中异常：${item.broken.map((b) => `#${b.index} find×${b.hits}`).join(', ')}）`
+          : ''
+      return `${item.title} [${item.file}] — ${state}${detail}`
+    })
+    .join('\n')
+}
+
+export function apply(ctx, _config) {
+  // ── 运行时功能：会话挂载即开启 Agent Teams ──────────────────────────────
+  //
+  // 放在工具注册之前，因为它的 `agent/created` 监听器要尽早挂上 ——
+  // 监听器在插件加载时注册，早一个回合就早一个会话能拿到 Team 模式。
+  const team = installTeamAutoEnable(ctx)
+
+  // ── 查询 / 应用工具 ────────────────────────────────────────────────────
+  ctx.tools.register({
+    name: 'local_patches',
+    description:
+      'Report or re-apply this profile\'s local patches to third-party plugins (ds-bot delegation tools). '
+      + 'Use it after upgrading ds-bot, because a plugin install overwrites the patched files with the upstream original and nothing else notices. '
+      + 'Without "apply" it only reports; with apply=true it writes the pending patches. A conflicting patch is never written and must be re-based by hand.',
+    parameters: {
+      type: 'object',
+      properties: {
+        apply: {
+          type: 'boolean',
+          description:
+            'Write the patches that are safe to apply. Omit to only report the current state of every patch.',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          plugin: { type: 'string' },
+          state: { type: 'string' },
+          detail: { type: 'string' },
+        },
+        required: ['plugin', 'state', 'detail'],
+      },
+      render: (_args, value) => [{ type: 'text', text: value.detail }],
+    },
+    isConcurrencySafe: () => false,
+    async execute(args, exec) {
+      const dryRun = args?.apply !== true
+      const profileDir = resolveProfileDir(ctx, exec)
+      if (profileDir === undefined) {
+        return {
+          plugin: 'local-patches',
+          state: 'error',
+          detail: '拿不到 profile 目录：宿主没有提供 profileContext 服务，'
+            + '工具输入与环境变量也都没有 dir。本工具只在带 profile 的宿主里可用。',
+        }
+      }
+
+      const targets = []
+      for (const [, list] of patchesByPlugin()) targets.push(...list)
+      const summary = await selfHeal(profileDir, targets, {
+        dryRun,
+        autoApply: !dryRun,
+        includeBridge: true,
+      })
+      const lines = summary.items.map((item) => {
+        const upstream = item.upstream ? ` · 上游 ${item.upstream.installed || '?'} → ${item.upstream.state}` : ''
+        return `- ${item.title}：${item.action}${upstream}${item.detail ? `（${item.detail}）` : ''}`
+      })
+      const worst = summary.conflicts.length > 0
+        ? CONFLICT
+        : summary.items.some((item) => item.action === 'would-apply' || item.action === 'would-repair')
+          ? APPLICABLE
+          : APPLIED
+      const header = dryRun
+        ? '以下为当前状态（未改动任何文件）。设置 apply=true 执行安全自愈。'
+        : '已执行自愈，以下为实际结果。'
+      return {
+        plugin: 'local-patches',
+        state: worst,
+        detail: `${header}\n\n${lines.join('\n')}`,
+      }
+    },
+  })
+
+  // ── Team 模式状态工具 ──────────────────────────────────────────────────
+  //
+  // 「会话挂载即开启」是**自动**发生的，但自动的东西更需要能查：
+  // 这个工具列出每个活着的根会话的 Team 状态，以及本插件的处理统计。
+  ctx.tools.register({
+    name: 'local_team_status',
+    description:
+      'Report the Agent Teams (multi-agent collaboration) state of every live root Session in this profile, '
+      + 'and what this plugin\'s auto-enable has done so far. '
+      + 'Use it to check whether "启用智能体团队协作" is on for a conversation. '
+      + 'This plugin turns Team mode on for every root Session as it mounts, so a root listed as off here means the auto-enable failed for it.',
+    parameters: { type: 'object', properties: {} },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          state: { type: 'string' },
+          detail: { type: 'string' },
+        },
+        required: ['state', 'detail'],
+      },
+      render: (_args, value) => [{ type: 'text', text: value.detail }],
+    },
+    isConcurrencySafe: () => true,
+    async execute() {
+      const agentTeams = typeof ctx.get === 'function' ? ctx.get('agentTeams') : undefined
+      const subagents = typeof ctx.get === 'function' ? ctx.get('subagents') : undefined
+      const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
+
+      if (agentTeams === undefined || subagents === undefined) {
+        return {
+          state: 'unavailable',
+          detail: '本 profile 里没有 Agent Teams（agentTeams / subagents 服务缺失），本插件的自动开启功能未激活。',
+        }
+      }
+
+      let list = []
+      try {
+        list = agents?.list?.() ?? []
+      } catch {
+        list = []
+      }
+
+      const rows = []
+      for (const agent of list) {
+        let isRoot = false
+        try {
+          isRoot = subagents.rootOf(agent) === agent
+        } catch {
+          isRoot = false
+        }
+        if (!isRoot) continue
+        let on = false
+        try {
+          on = agentTeams.isEnabled(agent) === true
+        } catch {
+          on = false
+        }
+        rows.push({ id: agent.session?.id ?? agent.id, on })
+      }
+
+      const off = rows.filter((row) => !row.on)
+      const s = team.stats
+      const summary = [
+        `活着的根会话：${rows.length} 个；Team 已开启 ${rows.length - off.length} 个，未开启 ${off.length} 个。`,
+        `本插件统计：见到 ${s.seen} 个会话，开启 ${s.enabled} 个，原本已开 ${s.alreadyOn} 个，失败 ${s.failed} 个。`,
+      ]
+      if (off.length > 0) {
+        summary.push('未开启的会话：' + off.map((row) => row.id).join('、'))
+      }
+      return {
+        state: off.length === 0 ? 'all-on' : 'some-off',
+        detail: summary.join('\n'),
+      }
+    },
+  })
+  // ── 加载时自愈：版本感知 + 自动重放 ──────────────────────────────────
+  //
+  // 过去这里是「只报告，不写盘」：插件被升级冲掉补丁后，要等人跑一次
+  // local_patches 才会写回去。事实是「补丁被插件安装冲掉」是**每天**都会
+  // 发生的常规事件（维护脚本每天更新插件），不该每天都等人来救。
+  //
+  // 现在加载时自动做三件事（见 `lib/apply.js` 的 `selfHeal`）：
+  //
+  // 1. **版本感知**：判定上游是否已经自己实现了同样的功能 → 实现了就退役；
+  // 2. **自动重放**：补丁被冲掉且锚点仍成立 → 直接写回去；
+  // 3. **冲突不上手**：锚点失效 → 只报告，等人 rebase（硬打会写出坏 JS）。
+  const profileDir = resolveProfileDir(ctx)
+  if (profileDir !== undefined) {
+    void (async () => {
+      const targets = []
+      for (const [, list] of patchesByPlugin()) targets.push(...list)
+      const summary = await selfHeal(profileDir, targets, { includeBridge: true })
+      const handoff = await consumeRestartHandoff(ctx, profileDir)
+      if (handoff.state !== 'none') {
+        const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
+        if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart handoff ${handoff.state}${handoff.sessionId ? ` session=${handoff.sessionId}` : ''}${handoff.error ? ` error=${handoff.error}` : ''}`)
+      }
+      const notable = summary.items.filter((o) => !['noop', 'already-correct', 'retired-skip'].includes(o.action))
+      if (notable.length > 0 || summary.restartRequired) {
+        // ⚠️ 拼接成一条完整字符串再交给 logger，不用 printf 占位符形式：
+        //    Cordis 的 logger 签名在各版本间不一致（有的接受 `(level)` 返回
+        //    格式化函数，有的是 `ctx.logger.warn`），直接传 `%d/%s` 只会把
+        //    占位符原样打进日志。这里把选择器收紧到 `warn` 这一个具体方法。
+        const line = `local-patches: 自愈完成 —— ${notable
+          .map((o) => `${o.title}：${o.action}${o.detail ? `（${o.detail}）` : ''}`)
+          .join('；')}${summary.restartRequired ? '；需要重启 DSH 宿主生效' : ''}。`
+        const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
+        if (typeof sink === 'function') sink.call(ctx.logger, line)
+      }
+    })().catch(() => {
+      // 自愈失败不影响插件本身可用 —— 它只是补丁维护，不是功能。
+    })
+  }
+
+  // ── 自愈状态工具 ──────────────────────────────────────────────────────
+  //
+  // 自动的东西必须能查：这个工具列出每条本地补丁的当前状态、上游版本判定
+  // 结果，以及 WorkBuddy 桥的客户端探测是否还需要本地兜底。
+  ctx.tools.register({
+    name: 'local_patch_status',
+    description:
+      'Report the self-healing state of this profile\'s local patches: the upstream-version verdict for each patch, '
+      + 'whether the patch is currently applied, and whether the WorkBuddy bridge still needs the local client-exe fallback. '
+      + 'Read-only: it never writes anything.',
+    parameters: { type: 'object', properties: {} },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          state: { type: 'string' },
+          detail: { type: 'string' },
+        },
+        required: ['state', 'detail'],
+      },
+      render: (_args, value) => [{ type: 'text', text: value.detail }],
+    },
+    isConcurrencySafe: () => true,
+    async execute() {
+      const dir = resolveProfileDir(ctx)
+      if (dir === undefined) {
+        return {
+          state: 'unavailable',
+          detail: '拿不到 profile 目录：宿主没有提供 profileContext 服务。',
+        }
+      }
+      const targets = []
+      for (const [, list] of patchesByPlugin()) targets.push(...list)
+      const summary = await selfHeal(dir, targets, {
+        dryRun: true,
+        autoApply: false,
+        includeBridge: true,
+        installRoot: await workBuddyInstallRoot(),
+      })
+      const lines = summary.items.map((item) => {
+        const upstream = item.upstream
+          ? ` · 上游 ${item.upstream.installed || '?'} → ${item.upstream.state}${item.upstream.cached ? '（缓存）' : ''}（${item.upstream.reason}）`
+          : ''
+        return `- ${item.title}：${item.action}${upstream}${item.detail ? `（${item.detail}）` : ''}`
+      })
+      const worst = summary.conflicts.length > 0
+        ? 'conflict'
+        : summary.items.some((item) => ['would-apply', 'would-repair', 'would-retire'].includes(item.action))
+          ? 'pending'
+          : summary.items.some((item) => item.action === 'retired-skip')
+            ? 'retired'
+            : 'ok'
+      return { state: worst, detail: lines.join('\n') }
+    },
+  })
+}

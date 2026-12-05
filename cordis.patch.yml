@@ -1,0 +1,4 @@
+- insert:
+    - id: local-patches
+      name: "@local/local-patches"
+      config: {}
