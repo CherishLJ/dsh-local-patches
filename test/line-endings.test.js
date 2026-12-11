@@ -64,3 +64,18 @@ test('unknown extensions are not rewritten', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+
+test('dry run reports the files without writing them', async () => {
+  const dir = await fixture()
+  try {
+    const target = join(dir, 'bridge', 'workbuddy-bridge.mjs')
+    const original = 'const a = 1\r\nconst b = 2\r\n'
+    await writeFile(target, original, 'utf8')
+    const result = await normalizeLineEndings(dir, { dryRun: true })
+    assert.equal(result.converted.length, 1)
+    assert.equal(await readFile(target, 'utf8'), original)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

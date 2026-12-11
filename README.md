@@ -33,7 +33,7 @@ dsh plugin --profile desktop add github:CherishLJ/dsh-local-patches
 或下载 Release 中的插件包后安装：
 
 ```powershell
-dsh plugin --profile desktop add .\local-local-patches-1.2.0.tgz
+dsh plugin --profile desktop add .\local-local-patches-1.2.1.tgz
 ```
 
 ## 配置
