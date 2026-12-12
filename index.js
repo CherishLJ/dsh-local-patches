@@ -47,6 +47,8 @@ import { selfHeal, APPLIED, APPLICABLE, CONFLICT, MISSING } from './lib/apply.js
 import { installTeamAutoEnable } from './lib/team-auto-enable.js'
 import { consumeRestartHandoff } from './lib/restart-handoff.js'
 import { detectWorkBuddyInstallRoot } from './lib/workbuddy-bridge-heal.js'
+import { deployRestartSkill } from './lib/deploy-skill.js'
+import { fileURLToPath } from 'node:url'
 
 export const name = 'local-patches'
 
@@ -321,6 +323,24 @@ export function apply(ctx, _config) {
   // 3. **冲突不上手**：锚点失效 → 只报告，等人 rebase（硬打会写出坏 JS）。
   const profileDir = resolveProfileDir(ctx)
   if (profileDir !== undefined) {
+    /*
+     * `restart-desktop` 技能随插件一起分发：它承载了重启前修复钩子
+     * （`-PreRelaunchScript`），而 bundle 守卫只能在「进程已停、尚未拉起」
+     * 之间执行。技能此前只存在于 ~/.agents/skills，不在任何 git 仓库里 ——
+     * 换台机器就失效。这里每次加载按 VERSION 闸部署（同版本跳过）。
+     */
+    void deployRestartSkill({
+      pluginRoot: fileURLToPath(new URL('.', import.meta.url)),
+    }).then((deployed) => {
+      if (deployed.action === 'installed' || deployed.action === 'updated') {
+        const sink = ctx.logger?.info ?? ctx.logger?.('info')
+        if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart-desktop 技能已部署（${deployed.action}，${deployed.files} 个文件）-> ${deployed.to}`)
+      }
+    }).catch((error) => {
+      const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
+      if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart-desktop 技能部署失败：${error?.message ?? error}`)
+    })
+
     // Continuation is independent of patch self-heal: a slow/failed self-heal
     // must never prevent the original Session from resuming after restart.
     void consumeRestartHandoff(ctx, profileDir).then((handoff) => {

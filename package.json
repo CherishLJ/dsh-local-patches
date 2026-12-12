@@ -1,9 +1,9 @@
 {
   "name": "@local/local-patches",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
-  "description": "Windows DSH local patch plugin: version-aware ds-bot self-heal, WorkBuddy bridge fallback with line-ending normalization, bundle-list guard, Team auto-enable and restart continuation.",
+  "description": "Windows DSH local patch plugin: version-aware ds-bot self-heal, WorkBuddy bridge fallback with line-ending normalization, bundle-list guard, bundled restart-desktop skill, Team auto-enable and restart continuation.",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
@@ -16,7 +16,8 @@
     "locale/*.json",
     "docs",
     "icon.svg",
-    "retired"
+    "retired",
+    "skills"
   ],
   "dsh": {
     "bundle": {
