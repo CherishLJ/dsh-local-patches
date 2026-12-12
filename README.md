@@ -18,7 +18,7 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - 上游实现相同功能后自动退役
 - WorkBuddy 5.12+ 新安装布局的 `.env` 临时兜底
 - WorkBuddy 插件包换行符归一化（Windows 侧统一 LF，与 WSL 侧桥指纹一致）
-- `dsh.profile.bundles` 守卫：修复宿主更新时丢掉的 bundle 行，并清除非法条目（在拉起前窗口执行）
+- `dsh.profile.bundles` 守卫：修复宿主更新时丢掉的 bundle 行，清除非法条目，并尊重 DSH 已退役 bundle（在拉起前窗口执行）
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
 - dsh-context 0.3 Session Projection API 临时兼容补丁
 - 版本化的 DSH 精确版本兼容豁免（见下节）
@@ -37,7 +37,7 @@ dsh plugin --profile desktop add github:CherishLJ/dsh-local-patches
 或下载 Release 中的插件包后安装：
 
 ```powershell
-dsh plugin --profile desktop add .\local-local-patches-1.4.4.tgz
+dsh plugin --profile desktop add .\local-local-patches-1.4.5.tgz
 ```
 
 ## 配置

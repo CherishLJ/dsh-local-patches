@@ -3,7 +3,7 @@ import test from 'node:test'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readBundles, repairBundles } from '../lib/bundle-guard.js'
+import { RETIRED_BUNDLES, readBundles, repairBundles } from '../lib/bundle-guard.js'
 
 async function fixture(bundles, deps = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'local-patches-bundles-'))
@@ -103,6 +103,22 @@ test('dry run reports malformed entries without rewriting them', async () => {
     const result = await repairBundles({ profileDir: dir, knownGood: ['a', 'b'], dryRun: true })
     assert.deepEqual(result.removedInvalid, ['@'])
     assert.equal(await readFile(join(dir, 'package.json'), 'utf8'), before)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+
+test('DSH-retired bundles are cleaned and never re-attached', async () => {
+  const retired = '@deepseek-ai/dsh-personalized-recommendations'
+  assert.ok(RETIRED_BUNDLES.has(retired))
+  const dir = await fixture(['a', retired], { a: '1' })
+  try {
+    const result = await repairBundles({ profileDir: dir, knownGood: ['a', retired] })
+    assert.deepEqual(result.missing, [])
+    assert.deepEqual(result.removedInvalid, [retired])
+    const raw = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))
+    assert.deepEqual(raw.dsh.profile.bundles, ['a'])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

@@ -511,3 +511,10 @@ The plugin also consumes %DSH_HOME%\logs\restart-desktop\pending-continuation.js
 ### dsh-context 0.3.0-rc.1（v1.4.4）
 
 `dsh-context@0.94.0` 仍绑定已移除的 `sessionProjectionCache.cachedSnapshot`，导致 Desktop Host 的两个路由 Fiber 失败。补丁把 heads/snapshot 路由与冷读助手改到 `sessionProjections.getProjections` / `getProjectionsFromCache`。旧 backfill 所需的 `coldSnapshot` 上游尚未提供等价接口，因此 dsh-context 的后台 backfill 保持关闭；面板、snapshot、heads 与冷读详情已验证可用。
+
+
+### 退役 bundle 与重启钩子 Fail-Closed（v1.4.5）
+
+bundle 守卫现在内置 DSH 0.3 的 `RETIRED_BUNDLES`：旧 profile 或 last-good 中的退役条目会被清理且不再补回，避免与 app-boot 的启动清理反复打架。每日维护脚本的 PowerShell 副本同步更新。
+
+restart-desktop 技能升级到 1.4.1：显式指定的 `PreRelaunchScript` 不存在或退出非零时，工作者直接失败并且不拉起应用，不再静默跳过钩子后假报成功。

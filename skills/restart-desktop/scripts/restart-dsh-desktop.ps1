@@ -663,7 +663,10 @@ function Invoke-Worker {
 
         if ($plan.Relaunch) {
             # 拉起前钩子：进程已停、宿主不会再写盘，是唯一可靠的修复窗口。
-            if ($plan.PreRelaunchScript -and (Test-Path -LiteralPath $plan.PreRelaunchScript)) {
+            if ($plan.PreRelaunchScript) {
+                if (-not (Test-Path -LiteralPath $plan.PreRelaunchScript -PathType Leaf)) {
+                    throw ('PreRelaunchScript not found: {0}' -f $plan.PreRelaunchScript)
+                }
                 Write-Log -Path $logPath -Message ('PHASE=PRE_RELAUNCH 执行 {0}' -f $plan.PreRelaunchScript)
                 try {
                     # $psExe 在其它函数里定义，工作函数作用域拿不到 —— 必须就地取。
@@ -674,6 +677,10 @@ function Invoke-Worker {
                     Write-Log -Path $logPath -Message ('PHASE=PRE_RELAUNCH 退出码={0} 输出：{1}' -f $hookCode, ($hookOut -replace '\s+', ' ').Trim())
                 } catch {
                     Write-Log -Path $logPath -Message ('PHASE=PRE_RELAUNCH 钩子异常：{0}' -f $_.Exception.Message) -Level 'WARN'
+                    throw
+                }
+                if ($hookCode -ne 0) {
+                    throw ('PreRelaunchScript failed with exit code {0}: {1}' -f $hookCode, $plan.PreRelaunchScript)
                 }
             }
             $newPid = Invoke-WorkerRelaunch -Plan $plan -LogPath $logPath
