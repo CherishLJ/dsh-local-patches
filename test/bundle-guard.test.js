@@ -82,12 +82,27 @@ test('repeated repairs never duplicate entries', async () => {
 })
 
 
-test('malformed entries such as a stray "@" are dropped', async () => {
+test('malformed entries such as a stray "@" are removed from package.json', async () => {
   const dir = await fixture(['a', '@', 'b'])
   try {
     const result = await repairBundles({ profileDir: dir, knownGood: ['a', 'b', '@'] })
     assert.deepEqual(result.missing, [])
+    assert.deepEqual(result.removedInvalid, ['@'])
     assert.deepEqual(await readBundles(dir), ['a', 'b'])
+    const raw = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))
+    assert.deepEqual(raw.dsh.profile.bundles, ['a', 'b'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('dry run reports malformed entries without rewriting them', async () => {
+  const dir = await fixture(['a', '@', 'b'])
+  try {
+    const before = await readFile(join(dir, 'package.json'), 'utf8')
+    const result = await repairBundles({ profileDir: dir, knownGood: ['a', 'b'], dryRun: true })
+    assert.deepEqual(result.removedInvalid, ['@'])
+    assert.equal(await readFile(join(dir, 'package.json'), 'utf8'), before)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

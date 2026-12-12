@@ -494,3 +494,15 @@ Step 4 只检查 ds-bot 版本/配置，然后调用一次统一自愈。DryRun 
 
 The plugin also consumes %DSH_HOME%\logs\restart-desktop\pending-continuation.json after a desktop restart. It calls the official sessionController.prompt() API to resume the original Session and deliver the continuation prompt. Handoffs are profile-scoped and claimed before delivery to prevent duplicates.
 
+
+---
+
+## DSH 0.3.0-rc.1 兼容与 bundle 清理（v1.4.3）
+
+### 精确版本兼容豁免
+
+`compat/dsh-0.3.0-rc.1.json` 记录四个声明范围滞后、但已通过影子 Host 与浏览器加载验证的插件。`scripts/manage-compat.mjs` 只写 DSH 官方支持的 profile 本地 `compatibility.json`，不改包源码，也不把豁免扩散到其他版本。
+
+### bundle 守卫加固
+
+`lib/bundle-guard.js` 现在不仅过滤读到的非法名字，还会把已经写进 `package.json` 的非法条目清掉，并在返回值中报告 `removedInvalid`。这修复了维护脚本把旧 last-good 中的孤立 `@` 重新写回 profile 的问题。每日维护脚本的 PowerShell 副本也同步使用同一白名单，并把 last-good 写成真正的 JSON 数组。
