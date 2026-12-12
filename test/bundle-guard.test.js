@@ -80,3 +80,15 @@ test('repeated repairs never duplicate entries', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+
+test('malformed entries such as a stray "@" are dropped', async () => {
+  const dir = await fixture(['a', '@', 'b'])
+  try {
+    const result = await repairBundles({ profileDir: dir, knownGood: ['a', 'b', '@'] })
+    assert.deepEqual(result.missing, [])
+    assert.deepEqual(await readBundles(dir), ['a', 'b'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
