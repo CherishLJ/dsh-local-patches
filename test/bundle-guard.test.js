@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readBundles, repairBundles } from '../lib/bundle-guard.js'
+
+async function fixture(bundles, deps = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'local-patches-bundles-'))
+  const pkg = {
+    name: 'p',
+    private: true,
+    dependencies: deps,
+    dsh: { profile: { bundles } },
+  }
+  await writeFile(join(dir, 'package.json'), JSON.stringify(pkg, null, 2), 'utf8')
+  return dir
+}
+
+test('missing bundles are re-attached and verified', async () => {
+  const dir = await fixture(['a', 'b'], { a: '1', b: '1', c: '1', d: '1' })
+  try {
+    const known = ['a', 'b', 'c', 'd']
+    const result = await repairBundles({ profileDir: dir, knownGood: known })
+    assert.deepEqual(result.missing, ['c', 'd'])
+    assert.deepEqual(result.restored, ['c', 'd'])
+    assert.deepEqual(await readBundles(dir), ['a', 'b', 'c', 'd'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('bundles the host added on its own are never removed', async () => {
+  const dir = await fixture(['a', 'b', 'host-added'])
+  try {
+    const result = await repairBundles({ profileDir: dir, knownGood: ['a', 'b'] })
+    assert.deepEqual(result.missing, [])
+    assert.deepEqual(await readBundles(dir), ['a', 'b', 'host-added'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('dry run reports without writing', async () => {
+  const dir = await fixture(['a'])
+  try {
+    const before = await readFile(join(dir, 'package.json'), 'utf8')
+    const result = await repairBundles({ profileDir: dir, knownGood: ['a', 'b'], dryRun: true })
+    assert.deepEqual(result.missing, ['b'])
+    assert.equal(await readFile(join(dir, 'package.json'), 'utf8'), before)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('last-good file is used when knownGood is omitted', async () => {
+  const dir = await fixture(['a'])
+  try {
+    const lg = join(dir, 'last-good.json')
+    await writeFile(lg, JSON.stringify(['a', 'b']), 'utf8')
+    const result = await repairBundles({ profileDir: dir, lastGoodPath: lg })
+    assert.deepEqual(result.missing, ['b'])
+    assert.deepEqual(await readBundles(dir), ['a', 'b'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
