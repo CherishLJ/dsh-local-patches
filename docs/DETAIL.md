@@ -506,3 +506,8 @@ The plugin also consumes %DSH_HOME%\logs\restart-desktop\pending-continuation.js
 ### bundle 守卫加固
 
 `lib/bundle-guard.js` 现在不仅过滤读到的非法名字，还会把已经写进 `package.json` 的非法条目清掉，并在返回值中报告 `removedInvalid`。这修复了维护脚本把旧 last-good 中的孤立 `@` 重新写回 profile 的问题。每日维护脚本的 PowerShell 副本也同步使用同一白名单，并把 last-good 写成真正的 JSON 数组。
+
+
+### dsh-context 0.3.0-rc.1（v1.4.4）
+
+`dsh-context@0.94.0` 仍绑定已移除的 `sessionProjectionCache.cachedSnapshot`，导致 Desktop Host 的两个路由 Fiber 失败。补丁把 heads/snapshot 路由与冷读助手改到 `sessionProjections.getProjections` / `getProjectionsFromCache`。旧 backfill 所需的 `coldSnapshot` 上游尚未提供等价接口，因此 dsh-context 的后台 backfill 保持关闭；面板、snapshot、heads 与冷读详情已验证可用。
