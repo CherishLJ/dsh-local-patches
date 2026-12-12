@@ -65,3 +65,18 @@ test('last-good file is used when knownGood is omitted', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+
+test('repeated repairs never duplicate entries', async () => {
+  const dir = await fixture(['a', 'b'])
+  try {
+    const known = ['a', 'b', 'c', 'd']
+    await repairBundles({ profileDir: dir, knownGood: known })
+    await repairBundles({ profileDir: dir, knownGood: known })
+    const third = await repairBundles({ profileDir: dir, knownGood: known })
+    assert.deepEqual(third.missing, [])
+    assert.deepEqual(await readBundles(dir), ['a', 'b', 'c', 'd'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
