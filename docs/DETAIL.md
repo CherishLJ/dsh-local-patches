@@ -523,3 +523,13 @@ restart-desktop 技能升级到 1.4.1：显式指定的 `PreRelaunchScript` 不�
 ### Desktop 0.3 鉴权市场 API（v1.4.6）
 
 0.3 的 Host 对市场 API 要求 owner Peer，旧的未鉴权 loopback 探测会拿到 401。`scripts/desktop-web-url.mjs` 通过本地 inspector 读取 Host 的 `webserver/entry-url`，维护脚本先用它建立 cookie session，再调用市场 API；旧版未鉴权 Host 仍走原路径。
+
+
+### 可版本化的 PreRelaunch bundle 钩子（v1.5.0）
+
+`scripts/pre-relaunch-bundles.ps1` 与 `scripts/pre-relaunch-bundles.mjs` 随插件分发，直接读取 profile 的 last-good 清单，在进程已停、尚未拉起的窗口修复 bundle，并可通过 `-Require` 强制关键 bundle 必须存在。这避免了每次重启都由临时脚本拼钩子。
+
+
+### dsh-context 补丁退役（v1.5.0）
+
+用户已卸载 dsh-context，对应的 0.3 Session Projection API 补丁从活动清单移除；需要恢复时可从 v1.4.4 标签取回。

@@ -1,0 +1,54 @@
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { readBundles, repairBundles } from '../lib/bundle-guard.js'
+
+function parseArgs(argv) {
+  const out = { profileDir: '', lastGoodPath: '', knownGoodPath: '', require: [] }
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '--profile-dir') out.profileDir = argv[++i] ?? ''
+    else if (arg.startsWith('--profile-dir=')) out.profileDir = arg.slice('--profile-dir='.length)
+    else if (arg === '--last-good') out.lastGoodPath = argv[++i] ?? ''
+    else if (arg.startsWith('--last-good=')) out.lastGoodPath = arg.slice('--last-good='.length)
+    else if (arg === '--known-good') out.knownGoodPath = argv[++i] ?? ''
+    else if (arg.startsWith('--known-good=')) out.knownGoodPath = arg.slice('--known-good='.length)
+    else if (arg === '--require') out.require.push(argv[++i] ?? '')
+    else if (arg.startsWith('--require=')) out.require.push(arg.slice('--require='.length))
+    else if (arg === '--help' || arg === '-h') out.help = true
+    else throw new Error(`unknown argument: ${arg}`)
+  }
+  return out
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2))
+  if (args.help) {
+    process.stdout.write('Usage: node scripts/pre-relaunch-bundles.mjs --profile-dir <dir> [--last-good <file>] [--known-good <file>] [--require <bundle>]...\n')
+    return
+  }
+  if (!args.profileDir) throw new Error('--profile-dir is required')
+  let knownGood
+  if (args.knownGoodPath) {
+    const parsed = JSON.parse(await readFile(args.knownGoodPath, 'utf8'))
+    if (!Array.isArray(parsed)) throw new Error('--known-good must contain a JSON array')
+    knownGood = parsed
+  }
+  const result = await repairBundles({
+    profileDir: resolve(args.profileDir),
+    knownGood,
+    lastGoodPath: args.lastGoodPath || undefined,
+  })
+  const bundles = await readBundles(args.profileDir)
+  const missingRequired = args.require.filter((name) => !bundles.includes(name))
+  const output = { ...result, required: args.require, missingRequired }
+  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
+  if (result.current === 0 || result.verified === 0 || missingRequired.length > 0) process.exitCode = 1
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    process.stderr.write(`pre-relaunch-bundles: ${error?.message ?? error}\n`)
+    process.exitCode = 1
+  })
+}

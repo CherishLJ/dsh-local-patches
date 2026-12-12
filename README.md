@@ -20,7 +20,7 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - WorkBuddy 插件包换行符归一化（Windows 侧统一 LF，与 WSL 侧桥指纹一致）
 - `dsh.profile.bundles` 守卫：修复宿主更新时丢掉的 bundle 行，清除非法条目，并尊重 DSH 已退役 bundle（在拉起前窗口执行）
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
-- dsh-context 0.3 Session Projection API 临时兼容补丁
+- 自带可直接作为 `PreRelaunchScript` 的 bundle 修复钩子
 - Desktop Host 认证入口读取助手（供维护脚本使用 0.3 的鉴权市场 API）
 - 版本化的 DSH 精确版本兼容豁免（见下节）
 - 会话挂载即开启 Agent Teams
@@ -38,7 +38,7 @@ dsh plugin --profile desktop add github:CherishLJ/dsh-local-patches
 或下载 Release 中的插件包后安装：
 
 ```powershell
-dsh plugin --profile desktop add .\local-local-patches-1.4.6.tgz
+dsh plugin --profile desktop add .\local-local-patches-1.5.0.tgz
 ```
 
 ## 配置
@@ -55,7 +55,7 @@ WorkBuddy 新布局兜底由插件自动写入 `workbuddy-to-dsh/.env`；上游�
 
 ## DSH 0.3.0-rc.1 兼容豁免
 
-0.3.0-rc.1 会在插件加载前检查 `engines.dsh` 与 DSH peer 范围。当前有四个插件只是声明范围滞后，影子 profile 已验证它们在实际运行时与浏览器端均可加载。豁免按 DSH 官方格式写入 profile 的 `compatibility.json`，只对精确插件版本与精确 DSH 版本生效：
+0.3.0-rc.1 会在插件加载前检查 `engines.dsh` 与 DSH peer 范围。当前有三个插件只是声明范围滞后，影子 profile 已验证它们在实际运行时与浏览器端均可加载。豁免按 DSH 官方格式写入 profile 的 `compatibility.json`，只对精确插件版本与精确 DSH 版本生效：
 
 ```powershell
 node .\scripts\manage-compat.mjs --profile-dir C:\Users\15651\.dsh\profiles\desktop --dry-run
