@@ -518,3 +518,8 @@ The plugin also consumes %DSH_HOME%\logs\restart-desktop\pending-continuation.js
 bundle 守卫现在内置 DSH 0.3 的 `RETIRED_BUNDLES`：旧 profile 或 last-good 中的退役条目会被清理且不再补回，避免与 app-boot 的启动清理反复打架。每日维护脚本的 PowerShell 副本同步更新。
 
 restart-desktop 技能升级到 1.4.1：显式指定的 `PreRelaunchScript` 不存在或退出非零时，工作者直接失败并且不拉起应用，不再静默跳过钩子后假报成功。
+
+
+### Desktop 0.3 鉴权市场 API（v1.4.6）
+
+0.3 的 Host 对市场 API 要求 owner Peer，旧的未鉴权 loopback 探测会拿到 401。`scripts/desktop-web-url.mjs` 通过本地 inspector 读取 Host 的 `webserver/entry-url`，维护脚本先用它建立 cookie session，再调用市场 API；旧版未鉴权 Host 仍走原路径。

@@ -21,6 +21,7 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - `dsh.profile.bundles` 守卫：修复宿主更新时丢掉的 bundle 行，清除非法条目，并尊重 DSH 已退役 bundle（在拉起前窗口执行）
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
 - dsh-context 0.3 Session Projection API 临时兼容补丁
+- Desktop Host 认证入口读取助手（供维护脚本使用 0.3 的鉴权市场 API）
 - 版本化的 DSH 精确版本兼容豁免（见下节）
 - 会话挂载即开启 Agent Teams
 - 消费桌面重启交接，调用官方 `sessionController.prompt()` 续跑原会话
@@ -37,7 +38,7 @@ dsh plugin --profile desktop add github:CherishLJ/dsh-local-patches
 或下载 Release 中的插件包后安装：
 
 ```powershell
-dsh plugin --profile desktop add .\local-local-patches-1.4.5.tgz
+dsh plugin --profile desktop add .\local-local-patches-1.4.6.tgz
 ```
 
 ## 配置
