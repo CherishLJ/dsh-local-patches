@@ -58,6 +58,29 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 修复结果的 JSON 里新增 `policyPresent` / `policyAdded` / `policyRemoved` /
 `policyConflicts` 四个字段，便于确认策略是否真的生效。
 
+### 什么时候**不需要**写进 policy
+
+policy 只用来表达「包还在、但我不想让它开」这种**无法从磁盘推断**的意图。
+如果包已经卸载，可解析性校验会自动挡住它，写进 policy 是多余噪音：
+
+| 情况 | 靠什么挡住 | 要写 policy 吗 |
+| :-- | :-- | :-- |
+| 已卸载（`dependencies` 与 `node_modules` 都没了） | 可解析性校验 → `skippedUnresolvable` | ❌ 不用 |
+| 装着但想关掉 | **只有 policy 能表达** | ✅ 要写 |
+
+判断方法：
+
+```powershell
+$pd = "$env:USERPROFILE\.dsh\profiles\desktop"
+$j = Get-Content "$pd\package.json" -Raw | ConvertFrom-Json
+$deps = @($j.dependencies.PSObject.Properties.Name)
+$bundles = @($j.dsh.profile.bundles)
+
+# 装了但没启用 —— 这些才需要 policy
+$deps | Where-Object { $bundles -notcontains $_ }
+```
+
+上一条命令的输出，才是该写进 `disabled` 的名单。已卸载的包不会出现在这里。
 ### 为什么这是必要的
 
 2026-12-13 实测：`dsh-video-storyboard` 已安装但被用户关闭。只要快照里留着它，
