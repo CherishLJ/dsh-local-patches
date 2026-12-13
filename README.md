@@ -21,9 +21,37 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - `dsh.profile.bundles` 守卫：修复宿主更新时丢掉的 bundle 行，清除非法条目，并尊重 DSH 已退役 bundle（在拉起前窗口执行）
 - ds-bot 授权指纹重同步：清掉 ds-bot 因内容指纹漂移而批量禁用 bundle 时留下的过期授权记录，让它们回到 `baseline` 并在下次激活重新记录（与上面的守卫同一窗口执行）
 - web 行 provider 校正：把 `searchProvider` 钉在 `modsearch`、`fetchProvider` 钉在 `http`，防止 profile 里遗留的旧覆盖让 modsearch 静默失效
+- bundle 可解析性校验：恢复快照条目、清理 `bundles` 孤儿之前，先确认它真的能解析（`dependencies` / profile `node_modules` / DSH `app.asar`），避免把已卸载的插件反复加回去
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
 - 自带可直接作为 `PreRelaunchScript` 的 bundle 修复钩子（先清 ds-bot 过期授权，再补 bundle 行）
 
+## bundle 可解析性校验
+
+快照（`last-good-bundles.json`）此前被当成"曾经出现过的名字"清单。用户卸载一个插件后
+（`dependencies` 与 `node_modules` 都删了），快照里还留着它，于是：
+
+1. `repairBundles()` 判定它"曾经在、现在不在" → 加回 `dsh.profile.bundles`；
+2. 写回快照时又把这条孤儿固化 → 下次重启再恢复一次。
+
+结果每次重启都恢复一个装不上的包，插件页报
+`cannot resolve profile bundle "dsh-notify-me"`。
+
+现在快照的语义是「上次**验证通过且确实能解析**的 bundle」。恢复或保留一个条目之前，
+先确认它满足任一条件：
+
+| 判定 | 含义 |
+| :-- | :-- |
+| 在 profile 的 `dependencies` 里 | pnpm 管它 |
+| `node_modules/<name>/package.json` 存在 | 已经装好 |
+| DSH 的 `app.asar` 归档里有它 | 宿主自带 |
+
+第三条不能省：本机 27 个 bundle 里有 17 个是宿主自带的，它们既不在 `dependencies`
+也不在 profile 的 `node_modules` 里。`@electron/asar` 在 profile 与 runtime 里都不可用，
+所以直接读 asar 的 16 字节头加目录表 JSON（格式公开且稳定，见
+[`lib/asar-catalog.js`](lib/asar-catalog.js)）。
+
+**asar 读不到时不清理任何条目** —— 那时无法区分"宿主自带"和"装不上"，误删用户正常
+bundle 比漏修危险得多。
 ## web 行 provider 校正
 
 `@liustack/modsearch` 的 bundle 层声明 `searchProvider: modsearch`，但 profile patch

@@ -12,7 +12,7 @@ const execFileAsync = promisify(execFile)
 test('pre-relaunch bundle hook restores missing entries and enforces required bundles', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'local-patches-pre-relaunch-'))
   try {
-    await writeFile(join(dir, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: ['a'] } } }), 'utf8')
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ dependencies: { a: '1', b: '1' }, dsh: { profile: { bundles: ['a'] } } }), 'utf8')
     const lastGood = join(dir, 'last-good.json')
     await writeFile(lastGood, JSON.stringify(['a', 'b']), 'utf8')
     const script = fileURLToPath(new URL('../scripts/pre-relaunch-bundles.mjs', import.meta.url))
@@ -40,7 +40,7 @@ test('PowerShell wrapper resolves default paths from DSH_HOME without overwritin
     const logDir = join(fakeHome, 'logs', 'daily-plugin-maintenance')
     await mkdir(profileDir, { recursive: true })
     await mkdir(logDir, { recursive: true })
-    await writeFile(join(profileDir, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: ['a'] } } }), 'utf8')
+    await writeFile(join(profileDir, 'package.json'), JSON.stringify({ dependencies: { a: '1', b: '1' }, dsh: { profile: { bundles: ['a'] } } }), 'utf8')
     await writeFile(join(logDir, 'last-good-bundles.json'), JSON.stringify(['a', 'b']), 'utf8')
     const psScript = fileURLToPath(new URL('../scripts/pre-relaunch-bundles.ps1', import.meta.url))
     const { stdout } = await execFileAsync('powershell.exe', [

@@ -42,7 +42,8 @@ test('bundles the host added on its own are never removed', async () => {
 })
 
 test('dry run reports without writing', async () => {
-  const dir = await fixture(['a'])
+  // deps must list b too: repairBundles only restores entries it can resolve.
+  const dir = await fixture(['a'], { a: '1', b: '1' })
   try {
     const before = await readFile(join(dir, 'package.json'), 'utf8')
     const result = await repairBundles({ profileDir: dir, knownGood: ['a', 'b'], dryRun: true })
@@ -54,7 +55,7 @@ test('dry run reports without writing', async () => {
 })
 
 test('last-good file is used when knownGood is omitted', async () => {
-  const dir = await fixture(['a'])
+  const dir = await fixture(['a'], { a: '1', b: '1' })
   try {
     const lg = join(dir, 'last-good.json')
     await writeFile(lg, JSON.stringify(['a', 'b']), 'utf8')
@@ -68,7 +69,7 @@ test('last-good file is used when knownGood is omitted', async () => {
 
 
 test('repeated repairs never duplicate entries', async () => {
-  const dir = await fixture(['a', 'b'])
+  const dir = await fixture(['a', 'b'], { a: '1', b: '1', c: '1', d: '1' })
   try {
     const known = ['a', 'b', 'c', 'd']
     await repairBundles({ profileDir: dir, knownGood: known })

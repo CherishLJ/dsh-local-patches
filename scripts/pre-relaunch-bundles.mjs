@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readBundles, repairBundles } from '../lib/bundle-guard.js'
 import { disabledInLastRun, resyncConsent, defaultStatePath, defaultOperationsPath } from '../lib/consent-resync.js'
+import { locateAppAsar } from '../lib/bundle-resolvable.js'
 
 function parseArgs(argv) {
   const out = { profileDir: '', lastGoodPath: '', knownGoodPath: '', require: [], statePath: '', operationsPath: '', skipConsent: false }
@@ -20,6 +21,8 @@ function parseArgs(argv) {
     else if (arg.startsWith('--state=')) out.statePath = arg.slice('--state='.length)
     else if (arg === '--operations') out.operationsPath = argv[++i] ?? ''
     else if (arg.startsWith('--operations=')) out.operationsPath = arg.slice('--operations='.length)
+    else if (arg === '--asar') out.asarPath = argv[++i] ?? ''
+    else if (arg.startsWith('--asar=')) out.asarPath = arg.slice('--asar='.length)
     else if (arg === '--skip-consent') out.skipConsent = true
     else if (arg === '--help' || arg === '-h') out.help = true
     else throw new Error(`unknown argument: ${arg}`)
@@ -56,14 +59,18 @@ async function main() {
     }
   }
 
+  // DSH 自带 bundle 在 app.asar 归档内，普通 fs 看不到；不传 asarPath 就
+  // 无法区分「宿主自带」和「装不上」，只能退化成全部保留（不清理孤儿）。
+  const asarPath = args.asarPath || locateAppAsar()
   const result = await repairBundles({
     profileDir: resolve(args.profileDir),
     knownGood,
     lastGoodPath: args.lastGoodPath || undefined,
+    asarPath,
   })
   const bundles = await readBundles(args.profileDir)
   const missingRequired = args.require.filter((name) => !bundles.includes(name))
-  const output = { consent, ...result, required: args.require, missingRequired }
+  const output = { consent, asarPath: asarPath ?? null, ...result, required: args.require, missingRequired }
   process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
   if (result.current === 0 || result.verified === 0 || missingRequired.length > 0) process.exitCode = 1
 }
