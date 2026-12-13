@@ -47,6 +47,7 @@ import { selfHeal, APPLIED, APPLICABLE, CONFLICT, MISSING } from './lib/apply.js
 import { installTeamAutoEnable } from './lib/team-auto-enable.js'
 import { detectWorkBuddyInstallRoot } from './lib/workbuddy-bridge-heal.js'
 import { deployRestartSkill } from './lib/deploy-skill.js'
+import { deployRunbooks } from './lib/deploy-runbooks.js'
 import { syncWebProviders } from './lib/web-providers.js'
 import { readPolicy, planBundles } from './lib/policy.js'
 import { pruneCompatibility } from './lib/compat-prune.js'
@@ -321,6 +322,27 @@ export function apply(ctx, _config) {
     }).catch((error) => {
       const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
       if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart-desktop 技能部署失败：${error?.message ?? error}`)
+    })
+    /*
+     * runbook 随插件一起分发。它们描述的是这个插件要解决的问题（ds-bot 授权
+     * 闸门、bundle 快照守卫、策略文件边界），跟代码同仓才不会脱节。
+     *
+     * 内容不同时**不覆盖**：runbook 是给人读的笔记，用户很可能在 ~/.dsh/docs
+     * 那份上直接写批注，自动覆盖会静默丢掉它们。冲突交给人在 local_patches
+     * 的输出里看见。
+     */
+    void deployRunbooks({
+      pluginRoot: fileURLToPath(new URL('.', import.meta.url)),
+    }).then((r) => {
+      if (r.installed.length === 0 && r.conflicts.length === 0) return
+      const parts = []
+      if (r.installed.length > 0) parts.push(`已部署 ${r.installed.length} 份`)
+      if (r.conflicts.length > 0) parts.push(`! ${r.conflicts.length} 份与本地版本不同，未覆盖：${r.conflicts.join('、')}`)
+      const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
+      if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: runbook ${parts.join('；')} -> ${r.to}`)
+    }).catch((error) => {
+      const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
+      if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: runbook 部署失败：${error?.message ?? error}`)
     })
 
 

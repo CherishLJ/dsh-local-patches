@@ -1,9 +1,9 @@
 {
   "name": "@local/local-patches",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "private": true,
   "type": "module",
-  "description": "Windows DSH local patch plugin: unified declarative policy (bundles, web providers, compatibility), version-aware ds-bot self-heal, WorkBuddy bridge fallback, bundle-list guard with consent resync and resolvability checks, bundled restart-desktop skill, versioned DSH compatibility exemptions and Team auto-enable.",
+  "description": "Windows DSH local patch plugin: unified declarative policy (bundles, web providers, compatibility), version-aware ds-bot self-heal, WorkBuddy bridge fallback, bundle-list guard with consent resync and resolvability checks, bundled restart-desktop skill and runbooks, versioned DSH compatibility exemptions and Team auto-enable.",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
