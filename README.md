@@ -25,7 +25,7 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - 僵尸版本豁免清理：包已卸载或版本漂移的 `compatibility.json` 记录自动剔除，宿主自带的包保留
 - bundle 可解析性校验：恢复快照条目、清理 `bundles` 孤儿之前，先确认它真的能解析（`dependencies` / profile `node_modules` / DSH `app.asar`），避免把已卸载的插件反复加回去
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
-- 自带 runbook 并在加载时同步到 `~/.dsh/docs/runbooks/`（内容不同时**不覆盖**，避免丢掉本地批注）
+- 自带 runbook 并在加载时同步到 `~/.dsh/docs/runbooks/`（仓库版为唯一事实来源，内容不同即覆盖）
 - 自带可直接作为 `PreRelaunchScript` 的 bundle 修复钩子（先清 ds-bot 过期授权，再补 bundle 行）
 
 ## 策略文件：用户确认的配置意图（最高优先级）
@@ -240,9 +240,9 @@ local_patches
 | [`dsh-0.3.0-rc1-upgrade-lessons.md`](docs/dsh-0.3.0-rc1-upgrade-lessons.md) | DSH 0.3.0-rc.1 升级经验：ds-bot 授权闸门、bundle 快照守卫、策略文件边界、上下文瘦身实测 |
 | [`dsh-git-plugin-manual-upgrade.md`](docs/dsh-git-plugin-manual-upgrade.md) | git 插件的半手动升级流程 |
 
-**内容不同时不会覆盖本地版本**，只在 `local_patches` 的输出里报冲突。
-runbook 是给人读的笔记，用户很可能在 `~/.dsh/docs/` 那份上直接写批注，
-自动覆盖会静默丢掉它们。要以仓库版为准时，显式传 `force: true`。
+**仓库版是唯一事实来源**：内容不一致就覆盖 `~/.dsh/docs/runbooks/` 那份。
+要改就改仓库里的，重新加载后自动同步过去 —— 只有一份内容需要维护，
+不会出现「两份文件到底哪份是新的」这种问题。
 
 它们此前只存在于 `~/.dsh/docs/`，不在任何 git 仓库里：没有版本历史、没有备份、
 改错了无法回滚。放进插件仓是因为它们描述的正是这个插件要解决的问题，

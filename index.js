@@ -327,19 +327,18 @@ export function apply(ctx, _config) {
      * runbook 随插件一起分发。它们描述的是这个插件要解决的问题（ds-bot 授权
      * 闸门、bundle 快照守卫、策略文件边界），跟代码同仓才不会脱节。
      *
-     * 内容不同时**不覆盖**：runbook 是给人读的笔记，用户很可能在 ~/.dsh/docs
-     * 那份上直接写批注，自动覆盖会静默丢掉它们。冲突交给人在 local_patches
-     * 的输出里看见。
+     * 仓库版是唯一事实来源：内容不一致就覆盖 ~/.dsh/docs/runbooks/ 那份。
+     * 要改就改仓库里的，重新加载后自动同步过去。
      */
     void deployRunbooks({
       pluginRoot: fileURLToPath(new URL('.', import.meta.url)),
     }).then((r) => {
-      if (r.installed.length === 0 && r.conflicts.length === 0) return
+      if (r.installed.length === 0 && r.updated.length === 0) return
       const parts = []
-      if (r.installed.length > 0) parts.push(`已部署 ${r.installed.length} 份`)
-      if (r.conflicts.length > 0) parts.push(`! ${r.conflicts.length} 份与本地版本不同，未覆盖：${r.conflicts.join('、')}`)
+      if (r.installed.length > 0) parts.push(`新装 ${r.installed.length} 份`)
+      if (r.updated.length > 0) parts.push(`更新 ${r.updated.length} 份`)
       const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
-      if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: runbook ${parts.join('；')} -> ${r.to}`)
+      if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: runbook ${parts.join('，')} -> ${r.to}`)
     }).catch((error) => {
       const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
       if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: runbook 部署失败：${error?.message ?? error}`)

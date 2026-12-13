@@ -46,7 +46,6 @@ test('deployRunbooks installs into the user runbook directory', async () => {
 
     const r = await deployRunbooks({ pluginRoot, targetRoot })
     assert.deepEqual(r.installed, ['dsh-one.md'])
-    assert.deepEqual(r.conflicts, [])
     assert.equal(r.to, join(targetRoot, DOCS_TARGET_REL))
     assert.equal(await readFile(join(r.to, 'dsh-one.md'), 'utf8'), '# one\n')
   } finally {
@@ -69,7 +68,7 @@ test('deployRunbooks is a no-op when the content already matches', async () => {
   }
 })
 
-test('deployRunbooks never overwrites a locally edited runbook', async () => {
+test('deployRunbooks overwrites a differing file: the repo is the source of truth', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'local-patches-runbook-'))
   try {
     const pluginRoot = join(dir, 'plugin')
@@ -77,32 +76,13 @@ test('deployRunbooks never overwrites a locally edited runbook', async () => {
     await makePlugin(pluginRoot, { 'dsh-one.md': 'shipped version\n' })
     await deployRunbooks({ pluginRoot, targetRoot })
 
-    // The user annotates their copy.
     const dest = join(targetRoot, DOCS_TARGET_REL, 'dsh-one.md')
-    await writeFile(dest, 'shipped version\n\nmy note\n', 'utf8')
+    await writeFile(dest, 'stale local copy\n', 'utf8')
 
     const r = await deployRunbooks({ pluginRoot, targetRoot })
-    assert.deepEqual(r.conflicts, ['dsh-one.md'])
-    // The annotation survives.
-    assert.equal(await readFile(dest, 'utf8'), 'shipped version\n\nmy note\n')
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
-test('deployRunbooks overwrites a conflict only when force is set', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'local-patches-runbook-'))
-  try {
-    const pluginRoot = join(dir, 'plugin')
-    const targetRoot = join(dir, 'home')
-    await makePlugin(pluginRoot, { 'dsh-one.md': 'shipped\n' })
-    await deployRunbooks({ pluginRoot, targetRoot })
-    const dest = join(targetRoot, DOCS_TARGET_REL, 'dsh-one.md')
-    await writeFile(dest, 'local edit\n', 'utf8')
-
-    const r = await deployRunbooks({ pluginRoot, targetRoot, force: true })
     assert.deepEqual(r.updated, ['dsh-one.md'])
-    assert.equal(await readFile(dest, 'utf8'), 'shipped\n')
+    // The repo copy wins; the read location is not an edit location.
+    assert.equal(await readFile(dest, 'utf8'), 'shipped version\n')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
