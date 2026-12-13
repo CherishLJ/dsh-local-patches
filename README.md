@@ -25,6 +25,45 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
 - 自带可直接作为 `PreRelaunchScript` 的 bundle 修复钩子（先清 ds-bot 过期授权，再补 bundle 行）
 
+## bundle 策略文件（最高优先级）
+
+推断永远有盲区：宿主丢行与用户主动关闭在 `package.json` 里形状完全一样
+（`dependencies` 有、`node_modules` 有、`bundles` 无）。与其继续猜，不如让用户**说出来**。
+
+在 profile 根目录放一份 `bundle-policy.json`：
+
+```json
+{
+  "enabled": ["@liustack/modsearch", "dshmarket"],
+  "disabled": ["dsh-video-storyboard", "dsh-notify-me"]
+}
+```
+
+| 字段 | 语义 |
+| :-- | :-- |
+| `enabled` | 这些**必须开**。即使不在快照里也会补上（仍需通过可解析性校验） |
+| `disabled` | 这些**必须关**。不会从快照恢复，已在列表里的会被剔除 |
+
+规则：
+
+- **`disabled` 优先于 `enabled`**。同一个名字同时出现在两边时按 `disabled` 处理，
+  并在结果的 `policyConflicts` 里报出来，让人看见自己写错了。
+- **策略优先级最高**，任何自动逻辑都不得推翻它。
+- **放 profile 根目录**而不是插件目录 —— 插件升级（pnpm 重装 `node_modules`）
+  不会冲掉用户的声明。
+- 没有策略文件时行为与之前完全一致。
+- 策略里 `enabled` 的条目仍要过可解析性校验：装不上就是装不上，硬塞进列表
+  只会让宿主报错，这时会在 `skippedUnresolvable` 里报出来。
+
+修复结果的 JSON 里新增 `policyPresent` / `policyAdded` / `policyRemoved` /
+`policyConflicts` 四个字段，便于确认策略是否真的生效。
+
+### 为什么这是必要的
+
+2026-12-13 实测：`dsh-video-storyboard` 已安装但被用户关闭。只要快照里留着它，
+`repairBundles()` 就会把它恢复 —— **用户关掉的插件被强行打开**，且写回快照时
+又固化，每次重启都重来一次。可解析性校验拦不住（包确实还在），操作日志也拦不住
+（`reason: "bundle"` 不区分谁发起的）。只有显式声明能拦住。
 ## bundle 可解析性校验
 
 快照（`last-good-bundles.json`）此前被当成"曾经出现过的名字"清单。用户卸载一个插件后

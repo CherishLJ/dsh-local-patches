@@ -23,6 +23,8 @@ function parseArgs(argv) {
     else if (arg.startsWith('--operations=')) out.operationsPath = arg.slice('--operations='.length)
     else if (arg === '--asar') out.asarPath = argv[++i] ?? ''
     else if (arg.startsWith('--asar=')) out.asarPath = arg.slice('--asar='.length)
+    else if (arg === '--policy') out.policyPath = argv[++i] ?? ''
+    else if (arg.startsWith('--policy=')) out.policyPath = arg.slice('--policy='.length)
     else if (arg === '--skip-consent') out.skipConsent = true
     else if (arg === '--help' || arg === '-h') out.help = true
     else throw new Error(`unknown argument: ${arg}`)
@@ -67,6 +69,7 @@ async function main() {
     knownGood,
     lastGoodPath: args.lastGoodPath || undefined,
     asarPath,
+    policyPath: args.policyPath || undefined,
   })
   const bundles = await readBundles(args.profileDir)
   const missingRequired = args.require.filter((name) => !bundles.includes(name))
