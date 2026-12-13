@@ -2,9 +2,10 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readBundles, repairBundles } from '../lib/bundle-guard.js'
+import { disabledInLastRun, resyncConsent, defaultStatePath, defaultOperationsPath } from '../lib/consent-resync.js'
 
 function parseArgs(argv) {
-  const out = { profileDir: '', lastGoodPath: '', knownGoodPath: '', require: [] }
+  const out = { profileDir: '', lastGoodPath: '', knownGoodPath: '', require: [], statePath: '', operationsPath: '', skipConsent: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--profile-dir') out.profileDir = argv[++i] ?? ''
@@ -15,6 +16,11 @@ function parseArgs(argv) {
     else if (arg.startsWith('--known-good=')) out.knownGoodPath = arg.slice('--known-good='.length)
     else if (arg === '--require') out.require.push(argv[++i] ?? '')
     else if (arg.startsWith('--require=')) out.require.push(arg.slice('--require='.length))
+    else if (arg === '--state') out.statePath = argv[++i] ?? ''
+    else if (arg.startsWith('--state=')) out.statePath = arg.slice('--state='.length)
+    else if (arg === '--operations') out.operationsPath = argv[++i] ?? ''
+    else if (arg.startsWith('--operations=')) out.operationsPath = arg.slice('--operations='.length)
+    else if (arg === '--skip-consent') out.skipConsent = true
     else if (arg === '--help' || arg === '-h') out.help = true
     else throw new Error(`unknown argument: ${arg}`)
   }
@@ -24,7 +30,7 @@ function parseArgs(argv) {
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (args.help) {
-    process.stdout.write('Usage: node scripts/pre-relaunch-bundles.mjs --profile-dir <dir> [--last-good <file>] [--known-good <file>] [--require <bundle>]...\n')
+    process.stdout.write('Usage: node scripts/pre-relaunch-bundles.mjs --profile-dir <dir> [--last-good <file>] [--known-good <file>] [--require <bundle>]... [--state <file>] [--operations <file>] [--skip-consent]\n')
     return
   }
   if (!args.profileDir) throw new Error('--profile-dir is required')
@@ -34,6 +40,22 @@ async function main() {
     if (!Array.isArray(parsed)) throw new Error('--known-good must contain a JSON array')
     knownGood = parsed
   }
+
+  // Order matters: clear the stale consent first, otherwise the bundle list is
+  // restored and then re-trimmed by ds-bot's next enforcement pass.
+  const home = process.env.USERPROFILE ?? process.env.HOME ?? ''
+  let consent = null
+  if (!args.skipConsent && home) {
+    const operationsPath = args.operationsPath || defaultOperationsPath(home)
+    const statePath = args.statePath || defaultStatePath(home)
+    const disabled = await disabledInLastRun(operationsPath)
+    if (disabled.length > 0) {
+      consent = await resyncConsent({ statePath, bundles: disabled })
+    } else {
+      consent = { cleared: [], absent: [], skipped: true }
+    }
+  }
+
   const result = await repairBundles({
     profileDir: resolve(args.profileDir),
     knownGood,
@@ -41,7 +63,7 @@ async function main() {
   })
   const bundles = await readBundles(args.profileDir)
   const missingRequired = args.require.filter((name) => !bundles.includes(name))
-  const output = { ...result, required: args.require, missingRequired }
+  const output = { consent, ...result, required: args.require, missingRequired }
   process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
   if (result.current === 0 || result.verified === 0 || missingRequired.length > 0) process.exitCode = 1
 }

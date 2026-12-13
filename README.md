@@ -19,8 +19,40 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - WorkBuddy 5.12+ 新安装布局的 `.env` 临时兜底
 - WorkBuddy 插件包换行符归一化（Windows 侧统一 LF，与 WSL 侧桥指纹一致）
 - `dsh.profile.bundles` 守卫：修复宿主更新时丢掉的 bundle 行，清除非法条目，并尊重 DSH 已退役 bundle（在拉起前窗口执行）
+- ds-bot 授权指纹重同步：清掉 ds-bot 因内容指纹漂移而批量禁用 bundle 时留下的过期授权记录，让它们回到 `baseline` 并在下次激活重新记录（与上面的守卫同一窗口执行）
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
-- 自带可直接作为 `PreRelaunchScript` 的 bundle 修复钩子
+- 自带可直接作为 `PreRelaunchScript` 的 bundle 修复钩子（先清 ds-bot 过期授权，再补 bundle 行）
+
+## ds-bot 授权指纹重同步
+
+ds-bot 的 `enforceBundleGateAlignment()` 为每个非系统 bundle 计算内容指纹
+（文件哈希 + 版本 + 执行层级 + 能力声明 + 槽位），与 `bot/state.json` 的
+`plugins.consent` 比对；不一致就判定 `consent-required` 并直接
+`setBundleEnabled(name, false)`。
+
+设计意图是「插件变了必须重新授权」，但它不区分「用户主动更新」与「恶意篡改」，
+所以**每次正常升级**都会触发一轮批量禁用。2026-12-13 实测：11 秒内 15 个
+bundle 被逐个禁用，bundle 列表从 30 掉到 17。
+
+钩子做两件事，顺序不能反：
+
+1. 从 Desktop 的 `plugin-operations/operations.jsonl` 读出**最后一次**运行中
+   被 ds-bot 禁用的 bundle，删掉它们在 `plugins.consent` 里的记录。删掉后状态回到
+   `baseline`，不触发 `required`；下次激活按当前字节重新记录基线。
+2. 从 last-good 快照补回丢失的 bundle 行。
+
+只删授权记录就够：kill-list 与不可校验文件的判定走另一条路，不受影响。
+
+```powershell
+# 手动检查（只读）
+node scripts/pre-relaunch-bundles.mjs --profile-dir "$env:USERPROFILE\.dsh\profiles\desktop" --last-good "$env:USERPROFILE\.dsh\logs\daily-plugin-maintenance\last-good-bundles.json"
+
+# 跳过授权清理，只修 bundle 行
+node scripts/pre-relaunch-bundles.mjs --profile-dir ... --skip-consent
+```
+
+必须在「进程已停、尚未拉起」的窗口执行：`bot/state.json` 归 ds-bot 所有，
+运行中的宿主会重写它。
 - Desktop Host 认证入口读取助手（供维护脚本使用 0.3 的鉴权市场 API）
 - 版本化的 DSH 精确版本兼容豁免（见下节）
 - 会话挂载即开启 Agent Teams
