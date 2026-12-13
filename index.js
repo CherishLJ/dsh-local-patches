@@ -48,6 +48,11 @@ import { installTeamAutoEnable } from './lib/team-auto-enable.js'
 import { detectWorkBuddyInstallRoot } from './lib/workbuddy-bridge-heal.js'
 import { deployRestartSkill } from './lib/deploy-skill.js'
 import { syncWebProviders } from './lib/web-providers.js'
+import { readPolicy, planBundles } from './lib/policy.js'
+import { pruneCompatibility } from './lib/compat-prune.js'
+import { syncModsearchConfig } from './lib/modsearch-sync.js'
+import { locateAppAsar } from './lib/bundle-resolvable.js'
+import { readBundles } from './lib/bundle-guard.js'
 import { fileURLToPath } from 'node:url'
 
 export const name = 'local-patches'
@@ -169,9 +174,9 @@ export function apply(ctx, _config) {
   ctx.tools.register({
     name: 'local_patches',
     description:
-      'Report or re-apply this profile\'s local patches to third-party plugins (ds-bot delegation tools). '
-      + 'Use it after upgrading ds-bot, because a plugin install overwrites the patched files with the upstream original and nothing else notices. '
-      + 'Without "apply" it only reports; with apply=true it writes the pending patches. A conflicting patch is never written and must be re-based by hand.',
+      'Report or re-apply this profile\'s local patches, and report everything else this plugin guards. '
+      + 'Without "apply" it only reports; with apply=true it writes pending ds-bot patches (a conflicting patch is never written and must be re-based by hand). '
+      + 'The report also covers the declarative policy state (bundles, web providers, search engines, compatibility), Agent Teams auto-enable per live root Session, and stale version exemptions. Read-only unless apply=true.',
     parameters: {
       type: 'object',
       properties: {
@@ -223,93 +228,78 @@ export function apply(ctx, _config) {
         : summary.items.some((item) => item.action === 'would-apply' || item.action === 'would-repair')
           ? APPLICABLE
           : APPLIED
+      // ── 策略状态（只报告；写盘在加载时已做过） ────────────────────────
+      const policy = await readPolicy(profileDir)
+      const policyLines = []
+      if (policy.present) {
+        policyLines.push(`来源：${policy.source}${policy.legacyIgnored ? "（旧 bundle-policy.json 已不生效）" : ""}`)
+        if (policy.error !== undefined) policyLines.push(`! 解析失败：${policy.error}`)
+        const currentBundles = await readBundles(profileDir)
+        const bundlePlan = planBundles({ current: currentBundles, policy: policy.bundles })
+        if (bundlePlan.toAdd.length > 0) policyLines.push(`待补 bundle：${bundlePlan.toAdd.join("、")}`)
+        if (bundlePlan.toRemove.length > 0) policyLines.push(`待剔 bundle：${bundlePlan.toRemove.join("、")}`)
+        if (bundlePlan.conflicts.length > 0) policyLines.push(`! 冲突（同名同时在 enabled 与 disabled，按 disabled 处理）：${bundlePlan.conflicts.join("、")}`)
+        if (policy.web.searchProvider !== undefined) policyLines.push(`web：searchProvider=${policy.web.searchProvider}，fetchProvider=${policy.web.fetchProvider ?? "(未声明)"}`)
+        if (policy.search.engine !== undefined || Array.isArray(policy.search.disabledEngines)) {
+          const parts = []
+          if (policy.search.engine !== undefined) parts.push(`engine=${JSON.stringify(policy.search.engine)}`)
+          if (policy.search.fetchEngine !== undefined) parts.push(`fetchEngine=${JSON.stringify(policy.search.fetchEngine)}`)
+          if (Array.isArray(policy.search.disabledEngines)) parts.push(`禁用 ${policy.search.disabledEngines.join("、")}`)
+          policyLines.push(`search：${parts.join("，")}`)
+        }
+        if (policy.compatibility.pruneStale === true) policyLines.push("compatibility：pruneStale 已启用")
+        if (policyLines.length === 1) policyLines.push("（无待办，当前状态已符合声明）")
+      } else {
+        policyLines.push("（无 patcher-policy.json，策略同步未启用）")
+      }
+
+      // ── Agent Teams 自动开启状态 ──────────────────────────────────────
+      const teamLines = []
+      {
+        const agentTeams = typeof ctx.get === "function" ? ctx.get("agentTeams") : undefined
+        const subagents = typeof ctx.get === "function" ? ctx.get("subagents") : undefined
+        const agents = typeof ctx.get === "function" ? ctx.get("agents") : undefined
+        if (agentTeams === undefined || subagents === undefined) {
+          teamLines.push("（本 profile 无 Agent Teams 服务，自动开启未激活）")
+        } else {
+          let list = []
+          try { list = agents?.list?.() ?? [] } catch { list = [] }
+          const rows = []
+          for (const agent of list) {
+            let isRoot = false
+            try { isRoot = subagents.rootOf(agent) === agent } catch { isRoot = false }
+            if (!isRoot) continue
+            let on = false
+            try { on = agentTeams.isEnabled(agent) === true } catch { on = false }
+            rows.push({ id: agent.session?.id ?? agent.id, on })
+          }
+          const off = rows.filter((row) => !row.on)
+          const s = team.stats
+          teamLines.push(`根会话 ${rows.length} 个，Team 已开 ${rows.length - off.length} 个，未开 ${off.length} 个`)
+          teamLines.push(`本插件统计：见到 ${s.seen}，开启 ${s.enabled}，原本已开 ${s.alreadyOn}，失败 ${s.failed}`)
+          if (off.length > 0) teamLines.push(`! 未开启：${off.map((row) => row.id).join("、")}`)
+        }
+      }
+
+      const extra = [
+        "## 策略",
+        policyLines.join("\n"),
+        "",
+        "## Agent Teams",
+        teamLines.join("\n"),
+      ].join("\n")
+
       const header = dryRun
         ? '以下为当前状态（未改动任何文件）。设置 apply=true 执行安全自愈。'
         : '已执行自愈，以下为实际结果。'
       return {
         plugin: 'local-patches',
         state: worst,
-        detail: `${header}\n\n${lines.join('\n')}`,
+        detail: `${header}\n\n${lines.join('\n')}\n\n${extra}`,
       }
     },
   })
 
-  // ── Team 模式状态工具 ──────────────────────────────────────────────────
-  //
-  // 「会话挂载即开启」是**自动**发生的，但自动的东西更需要能查：
-  // 这个工具列出每个活着的根会话的 Team 状态，以及本插件的处理统计。
-  ctx.tools.register({
-    name: 'local_team_status',
-    description:
-      'Report the Agent Teams (multi-agent collaboration) state of every live root Session in this profile, '
-      + 'and what this plugin\'s auto-enable has done so far. '
-      + 'Use it to check whether "启用智能体团队协作" is on for a conversation. '
-      + 'This plugin turns Team mode on for every root Session as it mounts, so a root listed as off here means the auto-enable failed for it.',
-    parameters: { type: 'object', properties: {} },
-    output: {
-      schema: {
-        type: 'object',
-        properties: {
-          state: { type: 'string' },
-          detail: { type: 'string' },
-        },
-        required: ['state', 'detail'],
-      },
-      render: (_args, value) => [{ type: 'text', text: value.detail }],
-    },
-    isConcurrencySafe: () => true,
-    async execute() {
-      const agentTeams = typeof ctx.get === 'function' ? ctx.get('agentTeams') : undefined
-      const subagents = typeof ctx.get === 'function' ? ctx.get('subagents') : undefined
-      const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined
-
-      if (agentTeams === undefined || subagents === undefined) {
-        return {
-          state: 'unavailable',
-          detail: '本 profile 里没有 Agent Teams（agentTeams / subagents 服务缺失），本插件的自动开启功能未激活。',
-        }
-      }
-
-      let list = []
-      try {
-        list = agents?.list?.() ?? []
-      } catch {
-        list = []
-      }
-
-      const rows = []
-      for (const agent of list) {
-        let isRoot = false
-        try {
-          isRoot = subagents.rootOf(agent) === agent
-        } catch {
-          isRoot = false
-        }
-        if (!isRoot) continue
-        let on = false
-        try {
-          on = agentTeams.isEnabled(agent) === true
-        } catch {
-          on = false
-        }
-        rows.push({ id: agent.session?.id ?? agent.id, on })
-      }
-
-      const off = rows.filter((row) => !row.on)
-      const s = team.stats
-      const summary = [
-        `活着的根会话：${rows.length} 个；Team 已开启 ${rows.length - off.length} 个，未开启 ${off.length} 个。`,
-        `本插件统计：见到 ${s.seen} 个会话，开启 ${s.enabled} 个，原本已开 ${s.alreadyOn} 个，失败 ${s.failed} 个。`,
-      ]
-      if (off.length > 0) {
-        summary.push('未开启的会话：' + off.map((row) => row.id).join('、'))
-      }
-      return {
-        state: off.length === 0 ? 'all-on' : 'some-off',
-        detail: summary.join('\n'),
-      }
-    },
-  })
   // ── 加载时自愈：版本感知 + 自动重放 ──────────────────────────────────
   //
   // 过去这里是「只报告，不写盘」：插件被升级冲掉补丁后，要等人跑一次
@@ -343,27 +333,60 @@ export function apply(ctx, _config) {
 
 
     /*
-     * web 行的 provider 选择：搜索交给 modsearch，抓取留在本地。
+     * 策略驱动的四域同步。
      *
-     * modsearch 的 bundle 层本来是 `searchProvider: modsearch`，但 profile
-     * patch 后应用且整体替换目标行的 config —— profile 里只要写过一次
-     * `deepseek-official`，modsearch 就再也不会接管搜索。2026-10-29 为
-     * WorkBuddy 搜索桥加的那次覆盖留到了 2026-12-13，而 WorkBuddy 的
-     * `autoWebSearch` 早已是 false。
+     * 用户在 `patcher-policy.json` 里声明过的意图，每次加载校验一次：
      *
-     * 每次加载校验一次：期望值与文件不一致就改回来（只动这两个键，
-     * 保留同一行的其他字段），一致则零写入。
+     *   bundles       —— 必须开 / 必须关的 bundle
+     *   web           —— web 行的 searchProvider / fetchProvider
+     *   search        —— ~/.modsearch/config.json 的 engine / fetchEngine / 引擎开关
+     *   compatibility —— 清掉已卸载包的僵尸版本豁免
+     *
+     * 没有策略文件的域一律跳过（行为与没有这个功能时完全一致）。
+     * 只有真的不一致才写盘，一致则零写入。
      */
-    void syncWebProviders({ profileDir }).then((result) => {
-      if (result.state !== 'changed') return
-      const line = `local-patches: web provider 已校正为 ${result.changes
-        .map((c) => `${c.key}=${c.to}`)
-        .join(', ')}（原值 ${result.changes.map((c) => `${c.key}=${c.from ?? '缺失'}`).join(', ')}）；需要重启 DSH 宿主生效。`
-      const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
-      if (typeof sink === 'function') sink.call(ctx.logger, line)
-    }).catch((error) => {
-      const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
-      if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: web provider 校正失败：${error?.message ?? error}`)
+    void (async () => {
+      const policy = await readPolicy(profileDir)
+      if (!policy.present) return
+
+      const notes = []
+
+      // --- web provider ---
+      if (policy.web.searchProvider !== undefined || policy.web.fetchProvider !== undefined) {
+        const r = await syncWebProviders({ profileDir, desired: policy.web })
+        if (r.state === "changed") {
+          notes.push(`web provider → ${r.changes.map((c) => `${c.key}=${c.to}`).join(", ")}`)
+        }
+      }
+
+      // --- modsearch 引擎选择 ---
+      if (policy.search.engine !== undefined
+          || policy.search.fetchEngine !== undefined
+          || Array.isArray(policy.search.disabledEngines)) {
+        const r = await syncModsearchConfig({ desired: policy.search })
+        if (r.state === "changed") {
+          notes.push(`modsearch → ${r.changes.map((c) => `${c.path}=${JSON.stringify(c.to)}`).join(", ")}`)
+        } else if (r.state === "error") {
+          notes.push(`modsearch 同步失败：${r.reason}`)
+        }
+      }
+
+      // --- 僵尸版本豁免 ---
+      if (policy.compatibility.pruneStale === true) {
+        const r = await pruneCompatibility({ profileDir, asarPath: locateAppAsar() })
+        if (r.state === "pruned") {
+          notes.push(`compatibility 清理 ${r.removed.length} 条僵尸豁免（${r.removed.map((x) => x.key).join(", ")}）`)
+        }
+      }
+
+      if (notes.length > 0) {
+        const line = `local-patches: 策略已校正 —— ${notes.join("；")}；需要重启 DSH 宿主生效。`
+        const sink = ctx.logger?.warn ?? ctx.logger?.("warn")
+        if (typeof sink === "function") sink.call(ctx.logger, line)
+      }
+    })().catch((error) => {
+      const sink = ctx.logger?.warn ?? ctx.logger?.("warn")
+      if (typeof sink === "function") sink.call(ctx.logger, `local-patches: 策略同步失败：${error?.message ?? error}`)
     })
 
     void (async () => {
@@ -386,60 +409,4 @@ export function apply(ctx, _config) {
       // 自愈失败不影响插件本身可用 —— 它只是补丁维护，不是功能。
     })
   }
-
-  // ── 自愈状态工具 ──────────────────────────────────────────────────────
-  //
-  // 自动的东西必须能查：这个工具列出每条本地补丁的当前状态、上游版本判定
-  // 结果，以及 WorkBuddy 桥的客户端探测是否还需要本地兜底。
-  ctx.tools.register({
-    name: 'local_patch_status',
-    description:
-      'Report the self-healing state of this profile\'s local patches: the upstream-version verdict for each patch, '
-      + 'whether the patch is currently applied, and whether the WorkBuddy bridge still needs the local client-exe fallback. '
-      + 'Read-only: it never writes anything.',
-    parameters: { type: 'object', properties: {} },
-    output: {
-      schema: {
-        type: 'object',
-        properties: {
-          state: { type: 'string' },
-          detail: { type: 'string' },
-        },
-        required: ['state', 'detail'],
-      },
-      render: (_args, value) => [{ type: 'text', text: value.detail }],
-    },
-    isConcurrencySafe: () => true,
-    async execute() {
-      const dir = resolveProfileDir(ctx)
-      if (dir === undefined) {
-        return {
-          state: 'unavailable',
-          detail: '拿不到 profile 目录：宿主没有提供 profileContext 服务。',
-        }
-      }
-      const targets = []
-      for (const [, list] of patchesByPlugin()) targets.push(...list)
-      const summary = await selfHeal(dir, targets, {
-        dryRun: true,
-        autoApply: false,
-        includeBridge: true,
-        installRoot: await workBuddyInstallRoot(),
-      })
-      const lines = summary.items.map((item) => {
-        const upstream = item.upstream
-          ? ` · 上游 ${item.upstream.installed || '?'} → ${item.upstream.state}${item.upstream.cached ? '（缓存）' : ''}（${item.upstream.reason}）`
-          : ''
-        return `- ${item.title}：${item.action}${upstream}${item.detail ? `（${item.detail}）` : ''}`
-      })
-      const worst = summary.conflicts.length > 0
-        ? 'conflict'
-        : summary.items.some((item) => ['would-apply', 'would-repair', 'would-retire'].includes(item.action))
-          ? 'pending'
-          : summary.items.some((item) => item.action === 'retired-skip')
-            ? 'retired'
-            : 'ok'
-      return { state: worst, detail: lines.join('\n') }
-    },
-  })
 }

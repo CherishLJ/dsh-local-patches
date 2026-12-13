@@ -20,48 +20,56 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - WorkBuddy 插件包换行符归一化（Windows 侧统一 LF，与 WSL 侧桥指纹一致）
 - `dsh.profile.bundles` 守卫：修复宿主更新时丢掉的 bundle 行，清除非法条目，并尊重 DSH 已退役 bundle（在拉起前窗口执行）
 - ds-bot 授权指纹重同步：清掉 ds-bot 因内容指纹漂移而批量禁用 bundle 时留下的过期授权记录，让它们回到 `baseline` 并在下次激活重新记录（与上面的守卫同一窗口执行）
-- web 行 provider 校正：把 `searchProvider` 钉在 `modsearch`、`fetchProvider` 钉在 `http`，防止 profile 里遗留的旧覆盖让 modsearch 静默失效
+- 统一策略文件 `patcher-policy.json`：四个域（bundles / web / search / compatibility）的声明式意图，优先级最高
+- web 行 provider 校正：把 `searchProvider` / `fetchProvider` 钉到策略值，防止 profile 里遗留的旧覆盖让 modsearch 静默失效
+- `~/.modsearch/config.json` 引擎选择钉住：只碰 engine / fetchEngine / 引擎开关，**永不改写 apiKey**
+- 僵尸版本豁免清理：包已卸载或版本漂移的 `compatibility.json` 记录自动剔除，宿主自带的包保留
 - bundle 可解析性校验：恢复快照条目、清理 `bundles` 孤儿之前，先确认它真的能解析（`dependencies` / profile `node_modules` / DSH `app.asar`），避免把已卸载的插件反复加回去
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
 - 自带可直接作为 `PreRelaunchScript` 的 bundle 修复钩子（先清 ds-bot 过期授权，再补 bundle 行）
 
-## bundle 策略文件（最高优先级）
+## 策略文件：用户确认的配置意图（最高优先级）
 
-推断永远有盲区：宿主丢行与用户主动关闭在 `package.json` 里形状完全一样
-（`dependencies` 有、`node_modules` 有、`bundles` 无）。与其继续猜，不如让用户**说出来**。
+推断永远有盲区。宿主丢行与用户主动关闭在 `package.json` 里形状完全一样；
+`~/.modsearch/config.json` 的引擎选择没有任何东西守护；`compatibility.json`
+的版本豁免会随着包被卸载变成僵尸。与其让每个模块各自猜，不如让用户**说出来**。
 
-在 profile 根目录放一份 `bundle-policy.json`：
+`~/.dsh/profiles/<name>/patcher-policy.json`：
 
 ```json
 {
-  "enabled": ["@liustack/modsearch", "dshmarket"],
-  "disabled": ["dsh-video-storyboard", "dsh-notify-me"]
+  "bundles": { "enabled": [], "disabled": ["dsh-video-storyboard"] },
+  "web": { "searchProvider": "modsearch", "fetchProvider": "http" },
+  "search": { "engine": "tavily", "fetchEngine": "", "disabledEngines": ["youcom"] },
+  "compatibility": { "pruneStale": true }
 }
 ```
 
-| 字段 | 语义 |
-| :-- | :-- |
-| `enabled` | 这些**必须开**。即使不在快照里也会补上（仍需通过可解析性校验） |
-| `disabled` | 这些**必须关**。不会从快照恢复，已在列表里的会被剔除 |
+| 域 | 作用 | 写到哪里 |
+| :-- | :-- | :-- |
+| `bundles` | 必须开 / 必须关的 bundle | `dsh.profile.bundles` |
+| `web` | web 行的 search / fetch provider | `cordis.patch.yml` |
+| `search` | 引擎选择与引擎开关 | `~/.modsearch/config.json` |
+| `compatibility` | 清掉已卸载包的僵尸版本豁免 | `compatibility.json` |
 
 规则：
 
-- **`disabled` 优先于 `enabled`**。同一个名字同时出现在两边时按 `disabled` 处理，
-  并在结果的 `policyConflicts` 里报出来，让人看见自己写错了。
-- **策略优先级最高**，任何自动逻辑都不得推翻它。
-- **放 profile 根目录**而不是插件目录 —— 插件升级（pnpm 重装 `node_modules`）
-  不会冲掉用户的声明。
-- 没有策略文件时行为与之前完全一致。
-- 策略里 `enabled` 的条目仍要过可解析性校验：装不上就是装不上，硬塞进列表
-  只会让宿主报错，这时会在 `skippedUnresolvable` 里报出来。
+- **策略优先级最高**，任何自动逻辑都不得推翻。
+- `bundles.disabled` 优先于 `bundles.enabled`；同名两边都有时按 `disabled` 处理并在结果里报 `policyConflicts`。
+- **`apiKey` 永远不写入策略，本插件永不改写密钥字段。** `search` 域只碰 `engine` / `fetchEngine` / `engines.<name>.enabled`。
+- 文件放 **profile 根目录**，pnpm 重装 `node_modules` 冲不掉。
+- **没有策略文件时，行为与没有这个功能时完全一致。**
+- 每次加载只读一次，四个域共用同一份解析结果；只有真的不一致才写盘。
 
-修复结果的 JSON 里新增 `policyPresent` / `policyAdded` / `policyRemoved` /
-`policyConflicts` 四个字段，便于确认策略是否真的生效。
+### 向后兼容
+
+旧版只认 `bundle-policy.json`（只有 bundles 一个域）。两个文件都在时
+`patcher-policy.json` 优先，并在结果里报 `legacyIgnored: true`。只有旧文件时照常工作，
+不强制迁移。旧格式（`enabled`/`disabled` 在顶层）也能读。
 
 ### 什么时候**不需要**写进 policy
 
-policy 只用来表达「包还在、但我不想让它开」这种**无法从磁盘推断**的意图。
-如果包已经卸载，可解析性校验会自动挡住它，写进 policy 是多余噪音：
+policy 只用来表达**磁盘无法推断**的意图。如果包已经卸载，可解析性校验会自动挡住它：
 
 | 情况 | 靠什么挡住 | 要写 policy 吗 |
 | :-- | :-- | :-- |
@@ -80,13 +88,13 @@ $bundles = @($j.dsh.profile.bundles)
 $deps | Where-Object { $bundles -notcontains $_ }
 ```
 
-上一条命令的输出，才是该写进 `disabled` 的名单。已卸载的包不会出现在这里。
 ### 为什么这是必要的
 
 2026-12-13 实测：`dsh-video-storyboard` 已安装但被用户关闭。只要快照里留着它，
 `repairBundles()` 就会把它恢复 —— **用户关掉的插件被强行打开**，且写回快照时
 又固化，每次重启都重来一次。可解析性校验拦不住（包确实还在），操作日志也拦不住
 （`reason: "bundle"` 不区分谁发起的）。只有显式声明能拦住。
+
 ## bundle 可解析性校验
 
 快照（`last-good-bundles.json`）此前被当成"曾经出现过的名字"清单。用户卸载一个插件后
@@ -179,7 +187,7 @@ node scripts/pre-relaunch-bundles.mjs --profile-dir ... --skip-consent
 - Desktop Host 认证入口读取助手（供维护脚本使用 0.3 的鉴权市场 API）
 - 版本化的 DSH 精确版本兼容豁免（见下节）
 - 会话挂载即开启 Agent Teams
-- 工具：`local_patches`、`local_patch_status`、`local_team_status`
+- 工具：`local_patches`（报告 + 按需应用；策略状态、Agent Teams 统计、僵尸豁免清理结果都在这一份输出里）
 
 ## 安装
 
@@ -221,8 +229,8 @@ node .\scripts\manage-compat.mjs --profile-dir C:\Users\15651\.dsh\profiles\desk
 ## 状态
 
 ```powershell
-local_patch_status
-local_team_status
+local_patches
+local_patches
 ```
 
 ## 开发
