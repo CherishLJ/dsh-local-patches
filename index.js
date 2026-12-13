@@ -50,7 +50,6 @@ import { deployRestartSkill } from './lib/deploy-skill.js'
 import { syncWebProviders } from './lib/web-providers.js'
 import { readPolicy, planBundles } from './lib/policy.js'
 import { pruneCompatibility } from './lib/compat-prune.js'
-import { syncModsearchConfig } from './lib/modsearch-sync.js'
 import { locateAppAsar } from './lib/bundle-resolvable.js'
 import { readBundles } from './lib/bundle-guard.js'
 import { fileURLToPath } from 'node:url'
@@ -240,13 +239,6 @@ export function apply(ctx, _config) {
         if (bundlePlan.toRemove.length > 0) policyLines.push(`待剔 bundle：${bundlePlan.toRemove.join("、")}`)
         if (bundlePlan.conflicts.length > 0) policyLines.push(`! 冲突（同名同时在 enabled 与 disabled，按 disabled 处理）：${bundlePlan.conflicts.join("、")}`)
         if (policy.web.searchProvider !== undefined) policyLines.push(`web：searchProvider=${policy.web.searchProvider}，fetchProvider=${policy.web.fetchProvider ?? "(未声明)"}`)
-        if (policy.search.engine !== undefined || Array.isArray(policy.search.disabledEngines)) {
-          const parts = []
-          if (policy.search.engine !== undefined) parts.push(`engine=${JSON.stringify(policy.search.engine)}`)
-          if (policy.search.fetchEngine !== undefined) parts.push(`fetchEngine=${JSON.stringify(policy.search.fetchEngine)}`)
-          if (Array.isArray(policy.search.disabledEngines)) parts.push(`禁用 ${policy.search.disabledEngines.join("、")}`)
-          policyLines.push(`search：${parts.join("，")}`)
-        }
         if (policy.compatibility.pruneStale === true) policyLines.push("compatibility：pruneStale 已启用")
         if (policyLines.length === 1) policyLines.push("（无待办，当前状态已符合声明）")
       } else {
@@ -339,7 +331,6 @@ export function apply(ctx, _config) {
      *
      *   bundles       —— 必须开 / 必须关的 bundle
      *   web           —— web 行的 searchProvider / fetchProvider
-     *   search        —— ~/.modsearch/config.json 的 engine / fetchEngine / 引擎开关
      *   compatibility —— 清掉已卸载包的僵尸版本豁免
      *
      * 没有策略文件的域一律跳过（行为与没有这个功能时完全一致）。
@@ -356,18 +347,6 @@ export function apply(ctx, _config) {
         const r = await syncWebProviders({ profileDir, desired: policy.web })
         if (r.state === "changed") {
           notes.push(`web provider → ${r.changes.map((c) => `${c.key}=${c.to}`).join(", ")}`)
-        }
-      }
-
-      // --- modsearch 引擎选择 ---
-      if (policy.search.engine !== undefined
-          || policy.search.fetchEngine !== undefined
-          || Array.isArray(policy.search.disabledEngines)) {
-        const r = await syncModsearchConfig({ desired: policy.search })
-        if (r.state === "changed") {
-          notes.push(`modsearch → ${r.changes.map((c) => `${c.path}=${JSON.stringify(c.to)}`).join(", ")}`)
-        } else if (r.state === "error") {
-          notes.push(`modsearch 同步失败：${r.reason}`)
         }
       }
 

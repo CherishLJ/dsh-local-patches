@@ -22,7 +22,6 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - ds-bot 授权指纹重同步：清掉 ds-bot 因内容指纹漂移而批量禁用 bundle 时留下的过期授权记录，让它们回到 `baseline` 并在下次激活重新记录（与上面的守卫同一窗口执行）
 - 统一策略文件 `patcher-policy.json`：四个域（bundles / web / search / compatibility）的声明式意图，优先级最高
 - web 行 provider 校正：把 `searchProvider` / `fetchProvider` 钉到策略值，防止 profile 里遗留的旧覆盖让 modsearch 静默失效
-- `~/.modsearch/config.json` 引擎选择钉住：只碰 engine / fetchEngine / 引擎开关，**永不改写 apiKey**
 - 僵尸版本豁免清理：包已卸载或版本漂移的 `compatibility.json` 记录自动剔除，宿主自带的包保留
 - bundle 可解析性校验：恢复快照条目、清理 `bundles` 孤儿之前，先确认它真的能解析（`dependencies` / profile `node_modules` / DSH `app.asar`），避免把已卸载的插件反复加回去
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
@@ -31,7 +30,7 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 ## 策略文件：用户确认的配置意图（最高优先级）
 
 推断永远有盲区。宿主丢行与用户主动关闭在 `package.json` 里形状完全一样；
-`~/.modsearch/config.json` 的引擎选择没有任何东西守护；`compatibility.json`
+`compatibility.json`
 的版本豁免会随着包被卸载变成僵尸。与其让每个模块各自猜，不如让用户**说出来**。
 
 `~/.dsh/profiles/<name>/patcher-policy.json`：
@@ -40,7 +39,6 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 {
   "bundles": { "enabled": [], "disabled": ["dsh-video-storyboard"] },
   "web": { "searchProvider": "modsearch", "fetchProvider": "http" },
-  "search": { "engine": "tavily", "fetchEngine": "", "disabledEngines": ["youcom"] },
   "compatibility": { "pruneStale": true }
 }
 ```
@@ -49,14 +47,13 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 | :-- | :-- | :-- |
 | `bundles` | 必须开 / 必须关的 bundle | `dsh.profile.bundles` |
 | `web` | web 行的 search / fetch provider | `cordis.patch.yml` |
-| `search` | 引擎选择与引擎开关 | `~/.modsearch/config.json` |
 | `compatibility` | 清掉已卸载包的僵尸版本豁免 | `compatibility.json` |
 
 规则：
 
 - **策略优先级最高**，任何自动逻辑都不得推翻。
 - `bundles.disabled` 优先于 `bundles.enabled`；同名两边都有时按 `disabled` 处理并在结果里报 `policyConflicts`。
-- **`apiKey` 永远不写入策略，本插件永不改写密钥字段。** `search` 域只碰 `engine` / `fetchEngine` / `engines.<name>.enabled`。
+- **不碰任何密钥文件。** `~/.modsearch/config.json` 归用户独占，本插件从不读写；默认搜索引擎由 `web.searchProvider` 指向 modsearch 来保证。
 - 文件放 **profile 根目录**，pnpm 重装 `node_modules` 冲不掉。
 - **没有策略文件时，行为与没有这个功能时完全一致。**
 - 每次加载只读一次，四个域共用同一份解析结果；只有真的不一致才写盘。

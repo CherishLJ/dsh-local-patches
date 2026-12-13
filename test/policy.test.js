@@ -25,20 +25,18 @@ test('readPolicy returns empty domains when no file exists', async () => {
     assert.equal(p.source, null)
     assert.deepEqual(p.bundles, { enabled: [], disabled: [] })
     assert.deepEqual(p.web, {})
-    assert.deepEqual(p.search, {})
     assert.deepEqual(p.compatibility, {})
   } finally {
     await rm(d, { recursive: true, force: true })
   }
 })
 
-test('readPolicy normalises all four domains from the new file', async () => {
+test('readPolicy normalises all three domains from the new file', async () => {
   const d = await dir()
   try {
     await writeFile(defaultPolicyPath(d), JSON.stringify({
       bundles: { enabled: [' a ', ''], disabled: ['b'] },
       web: { searchProvider: 'modsearch', fetchProvider: 'http', bogus: 'ignored' },
-      search: { engine: 'tavily', fetchEngine: '', disabledEngines: ['youcom'] },
       compatibility: { pruneStale: true },
     }), 'utf8')
     const p = await readPolicy(d)
@@ -46,10 +44,6 @@ test('readPolicy normalises all four domains from the new file', async () => {
     assert.equal(p.source, POLICY_FILENAME)
     assert.deepEqual(p.bundles, { enabled: ['a'], disabled: ['b'] })
     assert.deepEqual(p.web, { searchProvider: 'modsearch', fetchProvider: 'http' })
-    assert.equal(p.search.engine, 'tavily')
-    // An empty string is meaningful: it means "automatic", not "unset".
-    assert.equal(p.search.fetchEngine, '')
-    assert.deepEqual(p.search.disabledEngines, ['youcom'])
     assert.equal(p.compatibility.pruneStale, true)
   } finally {
     await rm(d, { recursive: true, force: true })
@@ -152,7 +146,6 @@ test('writePolicy is idempotent and backs up before overwriting', async () => {
     const policy = {
       bundles: { enabled: ['a'], disabled: [] },
       web: { searchProvider: 'modsearch' },
-      search: { engine: 'tavily' },
       compatibility: { pruneStale: true },
     }
     const first = await writePolicy({ profileDir: d, policy })
