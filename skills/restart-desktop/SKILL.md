@@ -49,7 +49,7 @@ $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 & $ps -NoProfile -ExecutionPolicy Bypass -File $script -Mode DryRun -PreviewAction Restart
 
 # 3) 真正重启（会终止当前会话！必须先得到用户明确要求）
-& $ps -NoProfile -ExecutionPolicy Bypass -File $script -Mode Restart -AcknowledgeSessionLoss -ContinueSession
+& $ps -NoProfile -ExecutionPolicy Bypass -File $script -Mode Restart -AcknowledgeSessionLoss
 
 # 4) 重启并重新打开客户端之后：读取结论
 & $ps -NoProfile -ExecutionPolicy Bypass -File $script -Mode Verify
@@ -64,7 +64,7 @@ $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 | `-TimeoutSeconds` | `150` | 重新拉起后等待「进程存在 + 端口监听」的超时 |
 | `-LogRoot` | `%DSH_HOME%\logs\restart-desktop` | 日志/计划文件目录 |
 | `-AcknowledgeSessionLoss` | 关 | 处于 DSH 会话内时执行 Restart/Stop 的必填确认 |
-| `-ContinueSession` | 关 | 重启后把原 Session 的续跑提示词交还给宿主；由 `@local/local-patches` 插件消费 |
+| `-ContinueSession` | 关 | **已退役（兼容保留，无效果）**；续跑由官方 `@deepseek-ai/dsh-session-auto-resume` 负责，不再写 `pending-continuation.json` |
 | `-SessionId` | 环境变量 `DSH_SESSION_ID` | 显式指定要接管续跑的原 Session |
 | `-ContinuationPrompt` | `客户端已重启，请从上次中断处继续。` | 重启后送回原 Session 的提示词 |
 | `-LaunchMethod` | `Auto` | `Auto`＝Task→Wmi→Process 依次回退；也可强制 `Task`/`Wmi`/`Process` |
@@ -129,8 +129,8 @@ Worker 的「杀进程」路径可以用**诱饵进程树**验证，全程不碰
 用中文报告，至少包含：旧主进程 PID 与端口/URL → 使用的启动方式（Task/Wmi/Process）→ 日志与计划文件路径 →（重启后）`Verify` 的结论与 PID/端口对比 → 未验证项（如界面功能、插件行为需用户自行确认）→ 提醒用户重新打开客户端后自行检查关键功能。
 
 
-## 6.2 Original-session continuation (2026-12-05)
+## 6.2 Original-session continuation (retired 2026-12-13)
 
-Desktop restores the selected Session, but a turn killed by taskkill does not resume automatically. Use -ContinueSession to write pending-continuation.json before restart. After restart, @local/local-patches consumes it and calls sessionController.prompt() to deliver the continuation prompt to the same Session. Success deletes the handoff; failure keeps a .failed-* copy.
+DSH 0.3.0-rc.1 ships the official `@deepseek-ai/dsh-session-auto-resume` bundle, which marks every running ordinary Session and resumes it after a Host restart. That is now the single continuation mechanism. The local `pending-continuation.json` handoff and its consumer were retired to avoid duplicate continuation messages.
 
-The daily maintenance script enables this by default with the prompt: client restarted, continue the maintenance report.
+`-ContinueSession` remains accepted for compatibility with old scripts, but it is a no-op: the script logs a warning and does not write a handoff file. Use the official bundle instead; it is enabled in the desktop profile by default.

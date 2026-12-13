@@ -45,7 +45,6 @@
 import { PATCHES, patchesByPlugin } from './lib/patches.js'
 import { selfHeal, APPLIED, APPLICABLE, CONFLICT, MISSING } from './lib/apply.js'
 import { installTeamAutoEnable } from './lib/team-auto-enable.js'
-import { consumeRestartHandoff } from './lib/restart-handoff.js'
 import { detectWorkBuddyInstallRoot } from './lib/workbuddy-bridge-heal.js'
 import { deployRestartSkill } from './lib/deploy-skill.js'
 import { fileURLToPath } from 'node:url'
@@ -341,17 +340,7 @@ export function apply(ctx, _config) {
       if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart-desktop 技能部署失败：${error?.message ?? error}`)
     })
 
-    // Continuation is independent of patch self-heal: a slow/failed self-heal
-    // must never prevent the original Session from resuming after restart.
-    void consumeRestartHandoff(ctx, profileDir).then((handoff) => {
-      if (handoff.state !== 'none') {
-        const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
-        if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart handoff ${handoff.state}${handoff.sessionId ? ` session=${handoff.sessionId}` : ''}${handoff.error ? ` error=${handoff.error}` : ''}`)
-      }
-    }).catch((error) => {
-      const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
-      if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart handoff failed: ${error?.message ?? error}`)
-    })
+    // 2026-12-13: local restart handoff retired; official @deepseek-ai/dsh-session-auto-resume owns continuation.
 
     void (async () => {
       const targets = []

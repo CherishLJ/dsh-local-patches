@@ -40,7 +40,7 @@ param(
 
     [switch]$AcknowledgeSessionLoss,
 
-    # 重启后把原 Session 的续跑提示词交还给宿主。
+    # 已退役：官方 @deepseek-ai/dsh-session-auto-resume 接管续跑；保留参数仅为兼容旧脚本。
     [switch]$ContinueSession,
     [string]$SessionId,
     [string]$ContinuationPrompt = '客户端已重启，请从上次中断处继续。',
@@ -742,12 +742,8 @@ function Invoke-DryRun {
     Write-Out ('  7. 重新拉起命令       : Explorer Desktop COM ShellExecute（父进程为 explorer.exe，与控制台及作业解耦）')
     Write-Out ('  8. 结果写入日志；之后可用 -Mode Verify 核验')
     if ($ContinueSession -and $PreviewAction -eq 'Restart') {
-        $previewSession = if (-not [string]::IsNullOrWhiteSpace($SessionId)) { $SessionId } else { $env:DSH_SESSION_ID }
-        $previewHandoff = Join-Path (Get-DshHome) 'logs\restart-desktop\pending-continuation.json'
-        Write-Out ('  9. 写入续跑交接        : {0}（session={1}）' -f $previewHandoff, $(if ($previewSession) { $previewSession } else { '(未提供)' }))
-        Write-Out ('     重启后提示词       : {0}' -f $ContinuationPrompt)
-    }
-    Write-Out ''
+        Write-Out '  9. 续跑交接已退役：由官方 @deepseek-ai/dsh-session-auto-resume 接管，不再写入 pending-continuation.json。'
+    }    Write-Out ''
     Write-Out '风险提示：'
     Write-Out '  * 调用本脚本的会话（包括 DSH 里的 agent shell）会在第 5 步被强制终止，工具调用不会返回。'
     Write-Out '  * 应用进程树内所有子进程（含插件侧车进程）都会被结束。'
@@ -905,24 +901,7 @@ function Invoke-Restart {
     $handoffPath = Join-Path (Get-DshHome) 'logs\restart-desktop\pending-continuation.json'
     $handoffWritten = $false
     if ($ContinueSession -and $Relaunch) {
-        if ([string]::IsNullOrWhiteSpace($effectiveSessionId)) {
-            Write-Log -Path $logPath -Message 'ContinueSession requested but no DSH_SESSION_ID/-SessionId is available; continuation handoff skipped.' -Level 'WARN'
-        } else {
-            $handoffDir = Split-Path -Parent $handoffPath
-            if (-not (Test-Path -LiteralPath $handoffDir)) { New-Item -ItemType Directory -Force -Path $handoffDir | Out-Null }
-            $handoff = [ordered]@{
-                version     = 1
-                createdAt   = (Get-Date).ToString('o')
-                profileDir  = $instance.ProfileDir
-                sessionId   = $effectiveSessionId
-                prompt      = $ContinuationPrompt
-                sourcePid   = $PID
-            }
-            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-            [System.IO.File]::WriteAllText($handoffPath, ($handoff | ConvertTo-Json -Depth 4), $utf8NoBom)
-            $handoffWritten = $true
-            Write-Log -Path $logPath -Message ('Continuation handoff written: {0} session={1}' -f $handoffPath, $effectiveSessionId)
-        }
+        Write-Log -Path $logPath -Message 'ContinueSession is retired: official @deepseek-ai/dsh-session-auto-resume owns continuation; no pending-continuation.json is written.' -Level 'WARN'
     }
 
     $plan = New-RestartPlan -Instance $instance -Relaunch $Relaunch -LogPath $logPath
@@ -959,11 +938,7 @@ function Invoke-Restart {
     Write-Out ('日志：{0}' -f $logPath)
     Write-Out ('计划：{0}' -f $planPath)
     Write-Out ''
-    if ($ContinueSession -and $Relaunch -and $handoffWritten) {
-        Write-Out ('续跑交接已写入：{0}；客户端重启后由 local-patches 插件把提示词送回原 Session。' -f $handoffPath)
-    } else {
-        Write-Out '提示：本会话（含当前对话回合）即将被终止；重新打开应用后用 -Mode Verify 读取结论。'
-    }
+    Write-Out '提示：本会话（含当前对话回合）即将被终止；续跑由官方 @deepseek-ai/dsh-session-auto-resume 负责。重新打开应用后可用 -Mode Verify 读取结论。'
     exit 0
 }
 
