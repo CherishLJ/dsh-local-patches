@@ -47,6 +47,7 @@ import { selfHeal, APPLIED, APPLICABLE, CONFLICT, MISSING } from './lib/apply.js
 import { installTeamAutoEnable } from './lib/team-auto-enable.js'
 import { detectWorkBuddyInstallRoot } from './lib/workbuddy-bridge-heal.js'
 import { deployRestartSkill } from './lib/deploy-skill.js'
+import { syncWebProviders } from './lib/web-providers.js'
 import { fileURLToPath } from 'node:url'
 
 export const name = 'local-patches'
@@ -340,6 +341,30 @@ export function apply(ctx, _config) {
       if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart-desktop 技能部署失败：${error?.message ?? error}`)
     })
 
+
+    /*
+     * web 行的 provider 选择：搜索交给 modsearch，抓取留在本地。
+     *
+     * modsearch 的 bundle 层本来是 `searchProvider: modsearch`，但 profile
+     * patch 后应用且整体替换目标行的 config —— profile 里只要写过一次
+     * `deepseek-official`，modsearch 就再也不会接管搜索。2026-10-29 为
+     * WorkBuddy 搜索桥加的那次覆盖留到了 2026-12-13，而 WorkBuddy 的
+     * `autoWebSearch` 早已是 false。
+     *
+     * 每次加载校验一次：期望值与文件不一致就改回来（只动这两个键，
+     * 保留同一行的其他字段），一致则零写入。
+     */
+    void syncWebProviders({ profileDir }).then((result) => {
+      if (result.state !== 'changed') return
+      const line = `local-patches: web provider 已校正为 ${result.changes
+        .map((c) => `${c.key}=${c.to}`)
+        .join(', ')}（原值 ${result.changes.map((c) => `${c.key}=${c.from ?? '缺失'}`).join(', ')}）；需要重启 DSH 宿主生效。`
+      const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
+      if (typeof sink === 'function') sink.call(ctx.logger, line)
+    }).catch((error) => {
+      const sink = ctx.logger?.warn ?? ctx.logger?.('warn')
+      if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: web provider 校正失败：${error?.message ?? error}`)
+    })
 
     void (async () => {
       const targets = []

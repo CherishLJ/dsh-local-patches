@@ -20,9 +20,42 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - WorkBuddy 插件包换行符归一化（Windows 侧统一 LF，与 WSL 侧桥指纹一致）
 - `dsh.profile.bundles` 守卫：修复宿主更新时丢掉的 bundle 行，清除非法条目，并尊重 DSH 已退役 bundle（在拉起前窗口执行）
 - ds-bot 授权指纹重同步：清掉 ds-bot 因内容指纹漂移而批量禁用 bundle 时留下的过期授权记录，让它们回到 `baseline` 并在下次激活重新记录（与上面的守卫同一窗口执行）
+- web 行 provider 校正：把 `searchProvider` 钉在 `modsearch`、`fetchProvider` 钉在 `http`，防止 profile 里遗留的旧覆盖让 modsearch 静默失效
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
 - 自带可直接作为 `PreRelaunchScript` 的 bundle 修复钩子（先清 ds-bot 过期授权，再补 bundle 行）
 
+## web 行 provider 校正
+
+`@liustack/modsearch` 的 bundle 层声明 `searchProvider: modsearch`，但 profile patch
+**后应用且整体替换目标行的 `config`**。所以 profile 里只要写过一次别的值，modsearch
+就再也不会接管搜索，而且没有任何报错。
+
+2026-10-29 为 WorkBuddy 搜索桥在 profile 里把 `searchProvider` 改成了
+`deepseek-official`，这一行留到 2026-12-13。期间标准 preset 的 `web_search` 一直走
+DeepSeek Messages 搜索。同一 query 对比：
+
+| | `deepseek-official` | `modsearch` |
+| :-- | :-- | :-- |
+| 第 1 条 | `nodejs.org/fr/download/releases` | GitHub - nodejs/Release |
+| 第 2 条 | `nodejs.org/en/download/releases` | **Node.js 26.13.0 (LTS)** 官方博客 |
+| 第 3 条 | `http://www.nodejs.org/en/download/releases/` | endoflife.date/nodejs |
+| 摘要 | 空 | Keenable 排序结果 |
+
+WorkBuddy 的 `autoWebSearch` 现在是 `false`，当初的理由已不成立。
+
+插件每次加载校验一次，不一致就改回来：
+
+```yaml
+- id: web
+  config:
+    searchProvider: modsearch   # 搜索交给 modsearch 的引擎链
+    fetchProvider: http         # 抓取留在本地：免费、不限次
+```
+
+只改这两个键，**不动同一行的其他字段**；一致时零写入。改完需要重启 DSH 宿主生效。
+
+`fetchProvider` 选 `http` 而不是 `modsearch`：本地抓取免费且不限次，而 modsearch 的
+云端读取与搜索共用免注册额度。
 ## ds-bot 授权指纹重同步
 
 ds-bot 的 `enforceBundleGateAlignment()` 为每个非系统 bundle 计算内容指纹
