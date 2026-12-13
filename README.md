@@ -1,6 +1,6 @@
 # dsh-local-patches
 
-Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理补丁、WorkBuddy 本机桥临时兜底、Agent Teams 自动开启，并兼容官方会话续跑。
+Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理补丁、WorkBuddy 本机桥临时兜底、Agent Teams 自动开启。
 
 ## 代码仓与版本
 
@@ -24,7 +24,6 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - Desktop Host 认证入口读取助手（供维护脚本使用 0.3 的鉴权市场 API）
 - 版本化的 DSH 精确版本兼容豁免（见下节）
 - 会话挂载即开启 Agent Teams
-- 已退役：桌面重启后的原会话续跑改由官方 `@deepseek-ai/dsh-session-auto-resume` 负责；本插件不再写或消费 `pending-continuation.json`
 - 工具：`local_patches`、`local_patch_status`、`local_team_status`
 
 ## 安装

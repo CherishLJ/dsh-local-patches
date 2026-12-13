@@ -40,10 +40,6 @@ param(
 
     [switch]$AcknowledgeSessionLoss,
 
-    # 已退役：官方 @deepseek-ai/dsh-session-auto-resume 接管续跑；保留参数仅为兼容旧脚本。
-    [switch]$ContinueSession,
-    [string]$SessionId,
-    [string]$ContinuationPrompt = '客户端已重启，请从上次中断处继续。',
 
     [ValidateSet('Auto', 'Explorer', 'Task', 'Wmi', 'Process')]
     [string]$LaunchMethod = 'Auto',
@@ -741,9 +737,7 @@ function Invoke-DryRun {
     Write-Out ('  6. 工作者随后         : {0}（最多 30 秒验证）' -f $action)
     Write-Out ('  7. 重新拉起命令       : Explorer Desktop COM ShellExecute（父进程为 explorer.exe，与控制台及作业解耦）')
     Write-Out ('  8. 结果写入日志；之后可用 -Mode Verify 核验')
-    if ($ContinueSession -and $PreviewAction -eq 'Restart') {
-        Write-Out '  9. 续跑交接已退役：由官方 @deepseek-ai/dsh-session-auto-resume 接管，不再写入 pending-continuation.json。'
-    }    Write-Out ''
+    Write-Out ''
     Write-Out '风险提示：'
     Write-Out '  * 调用本脚本的会话（包括 DSH 里的 agent shell）会在第 5 步被强制终止，工具调用不会返回。'
     Write-Out '  * 应用进程树内所有子进程（含插件侧车进程）都会被结束。'
@@ -897,19 +891,8 @@ function Invoke-Restart {
 
     if (-not (Test-Path -LiteralPath $logRoot)) { New-Item -ItemType Directory -Force -Path $logRoot | Out-Null }
 
-    $effectiveSessionId = if (-not [string]::IsNullOrWhiteSpace($SessionId)) { $SessionId } else { $env:DSH_SESSION_ID }
-    $handoffPath = Join-Path (Get-DshHome) 'logs\restart-desktop\pending-continuation.json'
-    $handoffWritten = $false
-    if ($ContinueSession -and $Relaunch) {
-        Write-Log -Path $logPath -Message 'ContinueSession is retired: official @deepseek-ai/dsh-session-auto-resume owns continuation; no pending-continuation.json is written.' -Level 'WARN'
-    }
-
     $plan = New-RestartPlan -Instance $instance -Relaunch $Relaunch -LogPath $logPath
     $plan['PlanPath'] = $planPath
-    $plan['ContinueSession'] = [bool]$ContinueSession
-    $plan['SessionId'] = $effectiveSessionId
-    $plan['ContinuationPrompt'] = $ContinuationPrompt
-    $plan['HandoffPath'] = $handoffPath
     $plan | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $planPath -Encoding UTF8
 
     Write-Log -Path $logPath -Message ('======== 重启请求 ========')
@@ -923,7 +906,6 @@ function Invoke-Restart {
 
     $launch = Invoke-WithFallback -Plan $plan -LogPath $logPath -Preferred $LaunchMethod
     if (-not $launch.Method) {
-        if ($handoffWritten -and (Test-Path -LiteralPath $handoffPath)) { Remove-Item -LiteralPath $handoffPath -Force -ErrorAction SilentlyContinue }
         Write-Log -Path $logPath -Message 'RESULT=FAIL 所有分离启动方式均失败，未重启' -Level 'ERROR'
         Write-Out '启动失败，未做任何破坏性操作。详情：'
         foreach ($e in $launch.Errors) { Write-Out ('  - ' + $e) }
@@ -938,7 +920,7 @@ function Invoke-Restart {
     Write-Out ('日志：{0}' -f $logPath)
     Write-Out ('计划：{0}' -f $planPath)
     Write-Out ''
-    Write-Out '提示：本会话（含当前对话回合）即将被终止；续跑由官方 @deepseek-ai/dsh-session-auto-resume 负责。重新打开应用后可用 -Mode Verify 读取结论。'
+    Write-Out '提示：本会话（含当前对话回合）即将被终止；重新打开应用后可用 -Mode Verify 读取结论。'
     exit 0
 }
 

@@ -340,7 +340,6 @@ export function apply(ctx, _config) {
       if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: restart-desktop 技能部署失败：${error?.message ?? error}`)
     })
 
-    // 2026-12-13: local restart handoff retired; official @deepseek-ai/dsh-session-auto-resume owns continuation.
 
     void (async () => {
       const targets = []

@@ -486,9 +486,6 @@ WorkBuddy 5.12.3 改了安装布局：
 
 Step 4 只检查 ds-bot 版本/配置，然后调用一次统一自愈。DryRun 全链路只读；补丁或 .env 实际写入会触发条件重启；自愈冲突纳入最终状态并返回非零退出码。定时任务已改为按需重启，仍只调用一次脚本。
 
-### Restart handoff (retired 2026-12-13)
-
-DSH 0.3.0-rc.1 ships the official `@deepseek-ai/dsh-session-auto-resume` bundle, which marks running ordinary Sessions and resumes them after a Host restart. The local `pending-continuation.json` consumer and the restart skill handoff writer were retired to avoid duplicate continuation messages. `-ContinueSession` remains accepted as a compatibility no-op; the skill logs a warning and writes no handoff.
 
 ---
 
