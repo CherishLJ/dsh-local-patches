@@ -55,25 +55,6 @@ return record.fingerprint === fingerprint
 
 kill-list 与不可哈希文件的判定走另一条路（`killHitForInputs()` / `hashError`），不受影响。
 
-### 顺序是关键
-
-**必须先清授权记录，再补 bundle 列表。** 先补列表会被下一轮 enforcement 立刻削掉。
-
-### 已集成为 local-patches 2.1.0
-
-- `lib/consent-resync.js` — `disabledInLastRun()` / `resyncConsent()`
-- `scripts/pre-relaunch-bundles.mjs` — 先清授权、再修列表
-- 挂在「进程已停、尚未拉起」窗口执行（`bot/state.json` 归 ds-bot 所有，运行中的宿主会重写）
-
-```powershell
-# 只读检查
-node "$env:USERPROFILE\.dsh\profiles\desktop\node_modules\@local\local-patches\scripts\pre-relaunch-bundles.mjs" `
-  --profile-dir "$env:USERPROFILE\.dsh\profiles\desktop" `
-  --last-good "$env:USERPROFILE\.dsh\logs\daily-plugin-maintenance\last-good-bundles.json"
-
-# 跳过授权清理，只修 bundle 行
-# 加 --skip-consent
-```
 
 ### 上游状态
 
@@ -357,7 +338,6 @@ Select-String -Path lib\*.js -Pattern 'policy\.bundles|planBundles|repairBundles
 
 如果只在报告里出现、没在写盘路径出现，就是没接上。
 
-**已修**：`bundle-guard.js` 改用统一策略，补 4 项集成测试锁定行为。
 
 ### ③ 越界维护别人的密钥文件
 
@@ -525,7 +505,6 @@ modsearch 的 bundle 层声明 `searchProvider: modsearch`，但 profile patch *
 | --- | --- |
 | profile 清单 | `~/.dsh/profiles/desktop/package.json` |
 | profile 补丁层 | `~/.dsh/profiles/desktop/cordis.patch.yml` |
-| bundle 快照 | `~/.dsh/logs/daily-plugin-maintenance/last-good-bundles.json` |
 | 插件操作日志 | `%APPDATA%\@deepseek-ai\dsh-desktop\plugin-operations\operations.jsonl` |
 | ds-bot 状态（含 consent） | `~/.dsh/bot/state.json` |
 | modsearch 配置 | `~/.modsearch/config.json` |
@@ -544,12 +523,3 @@ with open(path, 'rb') as f:
 
 `request/header` 里的 `data.header.tools` 是模型真正收到的工具 schema。
 
-## 8. 重启与修复
-
-```powershell
-& "$env:USERPROFILE\.agents\skills\restart-desktop\scripts\restart-dsh-desktop.ps1" `
-  -Mode Restart -LaunchMethod Explorer -AcknowledgeSessionLoss -DelaySeconds 5 `
-  -PreRelaunchScript "$env:USERPROFILE\.dsh\profiles\desktop\node_modules\@local\local-patches\scripts\pre-relaunch-bundles.ps1"
-```
-
-每日维护脚本 `~/.dsh/scripts/Invoke-DailyPluginMaintenance.ps1` 已自动挂这个钩子。

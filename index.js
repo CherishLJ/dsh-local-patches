@@ -48,11 +48,6 @@ import { installTeamAutoEnable } from './lib/team-auto-enable.js'
 import { detectWorkBuddyInstallRoot } from './lib/workbuddy-bridge-heal.js'
 import { deployRestartSkill } from './lib/deploy-skill.js'
 import { deployRunbooks } from './lib/deploy-runbooks.js'
-import { syncWebProviders } from './lib/web-providers.js'
-import { readPolicy, planBundles } from './lib/policy.js'
-import { pruneCompatibility } from './lib/compat-prune.js'
-import { locateAppAsar } from './lib/bundle-resolvable.js'
-import { readBundles } from './lib/bundle-guard.js'
 import { fileURLToPath } from 'node:url'
 
 export const name = 'local-patches'
@@ -228,24 +223,6 @@ export function apply(ctx, _config) {
         : summary.items.some((item) => item.action === 'would-apply' || item.action === 'would-repair')
           ? APPLICABLE
           : APPLIED
-      // ── 策略状态（只报告；写盘在加载时已做过） ────────────────────────
-      const policy = await readPolicy(profileDir)
-      const policyLines = []
-      if (policy.present) {
-        policyLines.push(`来源：${policy.source}${policy.legacyIgnored ? "（旧 bundle-policy.json 已不生效）" : ""}`)
-        if (policy.error !== undefined) policyLines.push(`! 解析失败：${policy.error}`)
-        const currentBundles = await readBundles(profileDir)
-        const bundlePlan = planBundles({ current: currentBundles, policy: policy.bundles })
-        if (bundlePlan.toAdd.length > 0) policyLines.push(`待补 bundle：${bundlePlan.toAdd.join("、")}`)
-        if (bundlePlan.toRemove.length > 0) policyLines.push(`待剔 bundle：${bundlePlan.toRemove.join("、")}`)
-        if (bundlePlan.conflicts.length > 0) policyLines.push(`! 冲突（同名同时在 enabled 与 disabled，按 disabled 处理）：${bundlePlan.conflicts.join("、")}`)
-        if (policy.web.searchProvider !== undefined) policyLines.push(`web：searchProvider=${policy.web.searchProvider}，fetchProvider=${policy.web.fetchProvider ?? "(未声明)"}`)
-        if (policy.compatibility.pruneStale === true) policyLines.push("compatibility：pruneStale 已启用")
-        if (policyLines.length === 1) policyLines.push("（无待办，当前状态已符合声明）")
-      } else {
-        policyLines.push("（无 patcher-policy.json，策略同步未启用）")
-      }
-
       // ── Agent Teams 自动开启状态 ──────────────────────────────────────
       const teamLines = []
       {
@@ -275,9 +252,6 @@ export function apply(ctx, _config) {
       }
 
       const extra = [
-        "## 策略",
-        policyLines.join("\n"),
-        "",
         "## Agent Teams",
         teamLines.join("\n"),
       ].join("\n")
@@ -344,50 +318,6 @@ export function apply(ctx, _config) {
       if (typeof sink === 'function') sink.call(ctx.logger, `local-patches: runbook 部署失败：${error?.message ?? error}`)
     })
 
-
-    /*
-     * 策略驱动的四域同步。
-     *
-     * 用户在 `patcher-policy.json` 里声明过的意图，每次加载校验一次：
-     *
-     *   bundles       —— 必须开 / 必须关的 bundle
-     *   web           —— web 行的 searchProvider / fetchProvider
-     *   compatibility —— 清掉已卸载包的僵尸版本豁免
-     *
-     * 没有策略文件的域一律跳过（行为与没有这个功能时完全一致）。
-     * 只有真的不一致才写盘，一致则零写入。
-     */
-    void (async () => {
-      const policy = await readPolicy(profileDir)
-      if (!policy.present) return
-
-      const notes = []
-
-      // --- web provider ---
-      if (policy.web.searchProvider !== undefined || policy.web.fetchProvider !== undefined) {
-        const r = await syncWebProviders({ profileDir, desired: policy.web })
-        if (r.state === "changed") {
-          notes.push(`web provider → ${r.changes.map((c) => `${c.key}=${c.to}`).join(", ")}`)
-        }
-      }
-
-      // --- 僵尸版本豁免 ---
-      if (policy.compatibility.pruneStale === true) {
-        const r = await pruneCompatibility({ profileDir, asarPath: locateAppAsar() })
-        if (r.state === "pruned") {
-          notes.push(`compatibility 清理 ${r.removed.length} 条僵尸豁免（${r.removed.map((x) => x.key).join(", ")}）`)
-        }
-      }
-
-      if (notes.length > 0) {
-        const line = `local-patches: 策略已校正 —— ${notes.join("；")}；需要重启 DSH 宿主生效。`
-        const sink = ctx.logger?.warn ?? ctx.logger?.("warn")
-        if (typeof sink === "function") sink.call(ctx.logger, line)
-      }
-    })().catch((error) => {
-      const sink = ctx.logger?.warn ?? ctx.logger?.("warn")
-      if (typeof sink === "function") sink.call(ctx.logger, `local-patches: 策略同步失败：${error?.message ?? error}`)
-    })
 
     void (async () => {
       const targets = []

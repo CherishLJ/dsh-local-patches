@@ -495,27 +495,13 @@ Step 4 只检查 ds-bot 版本/配置，然后调用一次统一自愈。DryRun 
 
 `compat/dsh-0.3.0-rc.1.json` 记录四个声明范围滞后、但已通过影子 Host 与浏览器加载验证的插件。`scripts/manage-compat.mjs` 只写 DSH 官方支持的 profile 本地 `compatibility.json`，不改包源码，也不把豁免扩散到其他版本。
 
-### bundle 守卫加固
-
-`lib/bundle-guard.js` 现在不仅过滤读到的非法名字，还会把已经写进 `package.json` 的非法条目清掉，并在返回值中报告 `removedInvalid`。这修复了维护脚本把旧 last-good 中的孤立 `@` 重新写回 profile 的问题。每日维护脚本的 PowerShell 副本也同步使用同一白名单，并把 last-good 写成真正的 JSON 数组。
-
 ### dsh-context 0.3.0-rc.1（v1.4.4）
 
 `dsh-context@0.94.0` 仍绑定已移除的 `sessionProjectionCache.cachedSnapshot`，导致 Desktop Host 的两个路由 Fiber 失败。补丁把 heads/snapshot 路由与冷读助手改到 `sessionProjections.getProjections` / `getProjectionsFromCache`。旧 backfill 所需的 `coldSnapshot` 上游尚未提供等价接口，因此 dsh-context 的后台 backfill 保持关闭；面板、snapshot、heads 与冷读详情已验证可用。
 
-### 退役 bundle 与重启钩子 Fail-Closed（v1.4.5）
-
-bundle 守卫现在内置 DSH 0.3 的 `RETIRED_BUNDLES`：旧 profile 或 last-good 中的退役条目会被清理且不再补回，避免与 app-boot 的启动清理反复打架。每日维护脚本的 PowerShell 副本同步更新。
-
-restart-desktop 技能升级到 1.4.1：显式指定的 `PreRelaunchScript` 不存在或退出非零时，工作者直接失败并且不拉起应用，不再静默跳过钩子后假报成功。
-
 ### Desktop 0.3 鉴权市场 API（v1.4.6）
 
 0.3 的 Host 对市场 API 要求 owner Peer，旧的未鉴权 loopback 探测会拿到 401。`scripts/desktop-web-url.mjs` 通过本地 inspector 读取 Host 的 `webserver/entry-url`，维护脚本先用它建立 cookie session，再调用市场 API；旧版未鉴权 Host 仍走原路径。
-
-### 可版本化的 PreRelaunch bundle 钩子（v1.5.0）
-
-`scripts/pre-relaunch-bundles.ps1` 与 `scripts/pre-relaunch-bundles.mjs` 随插件分发，直接读取 profile 的 last-good 清单，在进程已停、尚未拉起的窗口修复 bundle，并可通过 `-Require` 强制关键 bundle 必须存在。这避免了每次重启都由临时脚本拼钩子。
 
 ### dsh-context 补丁退役（v1.5.0）
 

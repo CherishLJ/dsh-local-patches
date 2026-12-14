@@ -1,9 +1,9 @@
 {
   "name": "@local/local-patches",
-  "version": "2.5.1",
+  "version": "2.6.0",
   "private": true,
   "type": "module",
-  "description": "Windows DSH local patch plugin: unified declarative policy (bundles, web providers, compatibility), version-aware ds-bot self-heal, WorkBuddy bridge fallback, bundle-list guard with consent resync and resolvability checks, bundled restart-desktop skill and runbooks, versioned DSH compatibility exemptions and Team auto-enable.",
+  "description": "Windows DSH local patch plugin: version-aware ds-bot self-heal, WorkBuddy bridge fallback (line-ending normalisation), versioned DSH compatibility exemptions, Team auto-enable, bundled restart-desktop skill and runbooks.",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
@@ -29,7 +29,6 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "compat": "node scripts/manage-compat.mjs",
-    "desktop-web-url": "node scripts/desktop-web-url.mjs",
-    "pre-relaunch-bundles": "node scripts/pre-relaunch-bundles.mjs"
+    "desktop-web-url": "node scripts/desktop-web-url.mjs"
   }
 }
