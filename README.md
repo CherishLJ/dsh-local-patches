@@ -17,7 +17,6 @@ Windows DSH Desktop 使用的本地补丁插件：自动维护 ds-bot 子代理�
 - 按 ds-bot 版本缓存上游判定，升级后自动复验/重放
 - 上游实现相同功能后自动退役
 - WorkBuddy 5.12+ 新安装布局的 `.env` 临时兜底
-- WorkBuddy 插件包换行符归一化（Windows 侧统一 LF，与 WSL 侧桥指纹一致）
 - 自带 `restart-desktop` 技能并在加载时按版本部署到 `~/.agents/skills/`
 - 自带 runbook 并在加载时同步到 `~/.dsh/docs/runbooks/`（仓库版为唯一事实来源，内容不同即覆盖）
 - 自带可直接作为 `PreRelaunchScript` 的 bundle 修复钩子（先清 ds-bot 过期授权，再补 bundle 行）
